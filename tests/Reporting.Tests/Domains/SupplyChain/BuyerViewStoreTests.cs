@@ -69,6 +69,21 @@ public sealed class BuyerViewStoreTests : IDisposable
     }
 
     [Fact]
+    public void EnsureSchema_OlderFileWithoutTheEntryTables_AddsThemAndKeepsLines()
+    {
+        Apply(Mon, Header("9118010"));
+        using (var connection = Connect())
+            connection.Execute("DROP TABLE Category; DROP TABLE BuyerAccount; DROP TABLE DailyCount; DROP TABLE PlannedBuyEntry;");
+
+        _store.EnsureSchema();
+
+        using var after = Connect();
+        after.ExecuteScalar<long>("SELECT COUNT(*) FROM Line;").Should().Be(1);
+        after.Query<string>("SELECT name FROM sqlite_master WHERE type = 'table';")
+            .Should().Contain(["Category", "BuyerAccount", "DailyCount", "PlannedBuyEntry"]);
+    }
+
+    [Fact]
     public void ApplySnapshot_FirstFile_AddsEveryLine()
     {
         var result = Apply(Mon, Header("9118010"), Component("9118010", "LFLB050001FG"));

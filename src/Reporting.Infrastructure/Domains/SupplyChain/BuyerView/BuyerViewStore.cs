@@ -116,8 +116,6 @@ public sealed class BuyerViewStore(string databasePath)
                 LineKey       TEXT NOT NULL,
                 Category      TEXT,
                 Details       TEXT,
-                Eta           TEXT,
-                Tracking      TEXT,
                 PlannersNotes TEXT,
                 UpdatedBy     TEXT NOT NULL,
                 UpdatedUtc    TEXT NOT NULL,
@@ -134,6 +132,40 @@ public sealed class BuyerViewStore(string databasePath)
                 ChangedUtc TEXT NOT NULL);
 
             CREATE INDEX IF NOT EXISTS IX_EntryChange_Line ON EntryChange (Division, LineKey);
+
+            -- The menu buyers choose a Category from. Retired entries stay so old values remain readable.
+            CREATE TABLE IF NOT EXISTS Category (
+                Name      TEXT NOT NULL COLLATE NOCASE PRIMARY KEY,
+                SortOrder INTEGER NOT NULL,
+                Example   TEXT,
+                IsActive  INTEGER NOT NULL DEFAULT 1);
+
+            -- Exceptions to "the Windows account name is the MOVEX buyer code" (people who cover several codes).
+            CREATE TABLE IF NOT EXISTS BuyerAccount (
+                WindowsUser TEXT NOT NULL,
+                BuyerCode   TEXT NOT NULL,
+                PRIMARY KEY (WindowsUser, BuyerCode));
+
+            -- One row per day, buyer and bucket, written at each sync; feeds the dashboard trend.
+            CREATE TABLE IF NOT EXISTS DailyCount (
+                CountDate TEXT NOT NULL,
+                Division  TEXT NOT NULL,
+                Buyer     TEXT NOT NULL,
+                Kind      TEXT NOT NULL,
+                Bucket    TEXT NOT NULL,
+                Count     INTEGER NOT NULL,
+                PRIMARY KEY (CountDate, Division, Buyer, Kind, Bucket));
+
+            -- Notes against a PPW planned buy, kept per warehouse + item so they survive renumbering.
+            CREATE TABLE IF NOT EXISTS PlannedBuyEntry (
+                Warehouse     TEXT NOT NULL,
+                Item          TEXT NOT NULL,
+                Category      TEXT,
+                Details       TEXT,
+                PlannersNotes TEXT,
+                UpdatedBy     TEXT NOT NULL,
+                UpdatedUtc    TEXT NOT NULL,
+                PRIMARY KEY (Warehouse, Item));
             """);
 
         var version = connection.ExecuteScalar<int?>("SELECT MAX(Version) FROM SchemaInfo;");
@@ -142,6 +174,67 @@ public sealed class BuyerViewStore(string databasePath)
         else if (version > SchemaVersion)
             throw new InvalidOperationException(
                 $"Buyer view database {databasePath} is schema version {version}; this build knows only up to {SchemaVersion}.");
+    }
+
+    // ---- Category menu -------------------------------------------------------------------------
+
+    /// <summary>Fills an empty menu. Does nothing once it has any entry, so managers' changes survive a restart.</summary>
+    public void SeedCategories(IEnumerable<(string Name, string? Example)> entries)
+    {
+        using var connection = Open();
+        using var transaction = connection.BeginTransaction();
+        if (connection.ExecuteScalar<long>("SELECT COUNT(*) FROM Category;", transaction: transaction) > 0) return;
+
+        var order = 0;
+        connection.Execute(
+            "INSERT INTO Category (Name, SortOrder, Example, IsActive) VALUES (@Name, @SortOrder, @Example, 1);",
+            entries.Select(e => new { Name = e.Name.Trim(), SortOrder = ++order, e.Example }),
+            transaction);
+        transaction.Commit();
+    }
+
+    /// <summary>The menu in order. Retired entries are left out unless asked for.</summary>
+    public IReadOnlyList<CategoryEntry> GetCategories(bool includeRetired = false)
+    {
+        using var connection = Open();
+        return connection
+            .Query<(string Name, string? Example, long IsActive)>(
+                "SELECT Name, Example, IsActive FROM Category WHERE IsActive = 1 OR @includeRetired = 1 ORDER BY SortOrder;",
+                new { includeRetired = includeRetired ? 1 : 0 })
+            .Select(c => new CategoryEntry(c.Name, c.Example, c.IsActive == 1))
+            .ToList();
+    }
+
+    /// <summary>Adds an entry at the end of the menu. False if the name is already there, whatever its case.</summary>
+    public bool AddCategory(string name, string? example)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+            throw new ArgumentException("A category needs a name.", nameof(name));
+
+        using var connection = Open();
+        return connection.Execute("""
+            INSERT OR IGNORE INTO Category (Name, SortOrder, Example, IsActive)
+            SELECT @name, COALESCE(MAX(SortOrder), 0) + 1, @example, 1 FROM Category;
+            """, new { name = name.Trim(), example }) > 0;
+    }
+
+    /// <summary>
+    /// Takes an entry off the menu. It stays in the table so lines already using it still read correctly.
+    /// False if there is no such entry.
+    /// </summary>
+    public bool RetireCategory(string name)
+    {
+        using var connection = Open();
+        return connection.Execute("UPDATE Category SET IsActive = 0 WHERE Name = @name;", new { name = name.Trim() }) > 0;
+    }
+
+    /// <summary>The menu's own spelling of an active entry, or null if the name isn't on the menu (or was retired).</summary>
+    public string? CanonicalCategory(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return null;
+        using var connection = Open();
+        return connection.ExecuteScalar<string?>(
+            "SELECT Name FROM Category WHERE Name = @name AND IsActive = 1;", new { name = name.Trim() });
     }
 
     /// <summary>True when this exact file (name and write time) has already been applied.</summary>
