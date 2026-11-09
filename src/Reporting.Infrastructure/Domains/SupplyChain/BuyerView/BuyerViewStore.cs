@@ -237,6 +237,49 @@ public sealed class BuyerViewStore(string databasePath)
             "SELECT Name FROM Category WHERE Name = @name AND IsActive = 1;", new { name = name.Trim() });
     }
 
+    // ---- Buyer accounts ------------------------------------------------------------------------
+
+    /// <summary>"SRXGLOBAL\name" or "name@domain" → "NAME", the form MOVEX buyer codes and the BuyerAccount table use.</summary>
+    public static string NormaliseUser(string user)
+    {
+        var name = user.Trim();
+        var slash = name.LastIndexOf('\\');
+        if (slash >= 0) name = name[(slash + 1)..];
+        var at = name.IndexOf('@');
+        if (at >= 0) name = name[..at];
+        return name.Trim().ToUpperInvariant();
+    }
+
+    /// <summary>
+    /// The MOVEX buyer codes this account owns. If an override exists for the person it lists every code
+    /// they own (and replaces the name match, so an AD name can't collide with someone else's MOVEX code);
+    /// otherwise the account name itself is the code.
+    /// </summary>
+    public IReadOnlyList<string> BuyerCodesFor(string user)
+    {
+        var account = NormaliseUser(user);
+        using var connection = Open();
+        var codes = connection
+            .Query<string>("SELECT BuyerCode FROM BuyerAccount WHERE WindowsUser = @account ORDER BY BuyerCode;", new { account })
+            .ToList();
+        return codes.Count > 0 ? codes : [account];
+    }
+
+    /// <summary>Sets the codes a person owns, replacing any earlier ones. An empty list removes the override.</summary>
+    public void SetBuyerCodes(string user, IEnumerable<string> buyerCodes)
+    {
+        var account = NormaliseUser(user);
+        var codes = buyerCodes.Select(c => c.Trim().ToUpperInvariant()).Where(c => c.Length > 0).Distinct().ToList();
+
+        using var connection = Open();
+        using var transaction = connection.BeginTransaction();
+        connection.Execute("DELETE FROM BuyerAccount WHERE WindowsUser = @account;", new { account }, transaction);
+        connection.Execute(
+            "INSERT INTO BuyerAccount (WindowsUser, BuyerCode) VALUES (@account, @code);",
+            codes.Select(code => new { account, code }), transaction);
+        transaction.Commit();
+    }
+
     /// <summary>True when this exact file (name and write time) has already been applied.</summary>
     public bool WasApplied(string fileName, DateTime fileWrittenAt)
     {
