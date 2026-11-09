@@ -134,6 +134,9 @@ try
         TimeProvider.System,
         sp.GetRequiredService<ILogger<BuyerViewSyncService>>()));
 
+    // The entry API (PATCH entry, GET categories) over the same SQLite file. Active when DatabasePath is set.
+    builder.Services.AddBuyerViewEntries(builder.Configuration);
+
     // ── Report pipeline ───────────────────────────────────────────────────────────
     // Data fetchers — one per report ID
     var db2ConnStr = builder.Configuration["DataSources:Db2:ConnectionString"] ?? string.Empty;
@@ -287,6 +290,7 @@ try
     // ── Startup: create the buyer view sync so its timer starts (it logs whether it is enabled).
     // No sync runs at startup: the timer waits for its window, or the scheduled task calls POST sync.
     app.Services.GetRequiredService<BuyerViewSyncService>();
+    app.Services.InitialiseBuyerViewEntries();
 
     // ── Middleware pipeline ───────────────────────────────────────────────────────
     app.UseSerilogRequestLogging();
