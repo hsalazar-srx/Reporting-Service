@@ -5,14 +5,14 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Reporting.Api.Controllers;
 using Reporting.Api.Models;
-using Reporting.Infrastructure.Domains.SupplyChain.BuyerView;
+using Reporting.Infrastructure.Domains.SupplyChain.Workbench;
 
 namespace Reporting.Tests.Domains.SupplyChain;
 
-/// <summary>Startup wiring for the buyer view entry API (Program.cs calls these two methods).</summary>
-public sealed class BuyerViewEntriesSetupTests : IDisposable
+/// <summary>Startup wiring for the Workbench entry API (Program.cs calls these two methods).</summary>
+public sealed class WorkbenchEntriesSetupTests : IDisposable
 {
-    private readonly string _db = Path.Combine(Path.GetTempPath(), $"buyerview-setup-{Guid.NewGuid():N}.db");
+    private readonly string _db = Path.Combine(Path.GetTempPath(), $"workbench-setup-{Guid.NewGuid():N}.db");
 
     public void Dispose()
     {
@@ -26,22 +26,22 @@ public sealed class BuyerViewEntriesSetupTests : IDisposable
         var config = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddBuyerViewEntries(config);
+        services.AddWorkbenchEntries(config);
         return services.BuildServiceProvider();
     }
 
     private Dictionary<string, string?> Configured() => new()
     {
-        ["BuyerViewSync:DatabasePath"] = _db,
+        ["WorkbenchSync:DatabasePath"] = _db,
         ["SupplyChainRules:OkCategory"] = "Received",
         ["SupplyChainRules:NoEtaStatuses:0"] = "20",
         ["SupplyChainRules:ManagerOnlyBuyerCodes:0"] = "PRGMGRD01",
     };
 
-    private static BuyerViewEntriesController CreateController(IServiceProvider services)
+    private static WorkbenchEntriesController CreateController(IServiceProvider services)
     {
         // The way MVC builds a controller: constructor arguments come from the container.
-        var controller = ActivatorUtilities.CreateInstance<BuyerViewEntriesController>(services);
+        var controller = ActivatorUtilities.CreateInstance<WorkbenchEntriesController>(services);
         controller.ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() };
         return controller;
     }
@@ -50,7 +50,7 @@ public sealed class BuyerViewEntriesSetupTests : IDisposable
     public void WithADatabasePath_TheControllerGetsTheStoreAndService_AndTheMenuIsSeeded()
     {
         using var services = Build(Configured());
-        services.InitialiseBuyerViewEntries();
+        services.InitialiseWorkbenchEntries();
 
         var result = CreateController(services).Categories();
 
@@ -64,12 +64,12 @@ public sealed class BuyerViewEntriesSetupTests : IDisposable
     public void Initialising_TwiceKeepsOneCopyOfTheMenu_AndAManagersRetiredEntry()
     {
         using var services = Build(Configured());
-        services.InitialiseBuyerViewEntries();
-        services.GetRequiredService<BuyerViewStore>().RetireCategory("Expediting");
+        services.InitialiseWorkbenchEntries();
+        services.GetRequiredService<WorkbenchStore>().RetireCategory("Expediting");
 
-        services.InitialiseBuyerViewEntries();   // a restart
+        services.InitialiseWorkbenchEntries();   // a restart
 
-        var store = services.GetRequiredService<BuyerViewStore>();
+        var store = services.GetRequiredService<WorkbenchStore>();
         store.GetCategories(includeRetired: true).Should().HaveCount(19);
         store.GetCategories().Select(c => c.Name).Should().NotContain("Expediting");
     }
@@ -77,10 +77,10 @@ public sealed class BuyerViewEntriesSetupTests : IDisposable
     [Fact]
     public void WithoutADatabasePath_NothingIsRegistered_AndTheEndpointsAnswer503()
     {
-        using var services = Build(new Dictionary<string, string?> { ["BuyerViewSync:DatabasePath"] = "" });
-        services.InitialiseBuyerViewEntries();   // must not throw
+        using var services = Build(new Dictionary<string, string?> { ["WorkbenchSync:DatabasePath"] = "" });
+        services.InitialiseWorkbenchEntries();   // must not throw
 
-        services.GetService<BuyerViewStore>().Should().BeNull();
+        services.GetService<WorkbenchStore>().Should().BeNull();
         var result = CreateController(services).Categories();
         result.Should().BeAssignableTo<ObjectResult>().Which.StatusCode.Should().Be(503);
     }
@@ -100,7 +100,7 @@ public sealed class BuyerViewEntriesSetupTests : IDisposable
     [Fact]
     public void ADatabasePathWithoutRules_IsRefusedAtStartup()
     {
-        var settings = new Dictionary<string, string?> { ["BuyerViewSync:DatabasePath"] = _db };
+        var settings = new Dictionary<string, string?> { ["WorkbenchSync:DatabasePath"] = _db };
 
         var act = () => Build(settings);
 
@@ -111,10 +111,10 @@ public sealed class BuyerViewEntriesSetupTests : IDisposable
     public void ADatabaseThatCannotBeOpened_IsLoggedNotFatal()
     {
         var settings = Configured();
-        settings["BuyerViewSync:DatabasePath"] = Path.Combine(Path.GetTempPath(), $"no-such-folder-{Guid.NewGuid():N}", "x.db");
+        settings["WorkbenchSync:DatabasePath"] = Path.Combine(Path.GetTempPath(), $"no-such-folder-{Guid.NewGuid():N}", "x.db");
         using var services = Build(settings);
 
-        var act = () => services.InitialiseBuyerViewEntries();
+        var act = () => services.InitialiseWorkbenchEntries();
 
         act.Should().NotThrow();
     }

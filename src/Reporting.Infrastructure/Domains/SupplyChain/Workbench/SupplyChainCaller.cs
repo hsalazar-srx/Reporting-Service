@@ -1,4 +1,4 @@
-namespace Reporting.Infrastructure.Domains.SupplyChain.BuyerView;
+namespace Reporting.Infrastructure.Domains.SupplyChain.Workbench;
 
 /// <summary>
 /// Who is calling, as SM-Portal reports it in the <c>X-SC-User</c> and <c>X-SC-Role</c> headers.

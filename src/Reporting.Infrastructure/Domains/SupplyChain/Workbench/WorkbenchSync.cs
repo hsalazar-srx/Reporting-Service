@@ -1,12 +1,12 @@
 using Microsoft.Extensions.Logging;
 using Reporting.Infrastructure.Domains.SupplyChain.MspOutput;
 
-namespace Reporting.Infrastructure.Domains.SupplyChain.BuyerView;
+namespace Reporting.Infrastructure.Domains.SupplyChain.Workbench;
 
-/// <summary>Settings for the buyer view sync (section "BuyerViewSync").</summary>
-public sealed class BuyerViewSyncOptions
+/// <summary>Settings for the Workbench sync (section "WorkbenchSync").</summary>
+public sealed class WorkbenchSyncOptions
 {
-    public const string SectionName = "BuyerViewSync";
+    public const string SectionName = "WorkbenchSync";
 
     /// <summary>Off by default, so a local run never syncs unless asked to.</summary>
     public bool Enabled { get; set; }
@@ -23,7 +23,7 @@ public sealed class BuyerViewSyncOptions
     /// <summary>Password for <see cref="ShareUser"/>. From the secrets file only; never logged.</summary>
     public string SharePassword { get; set; } = string.Empty;
 
-    /// <summary>The buyer view's SQLite file, e.g. E:\data\supplychain.db.</summary>
+    /// <summary>The Workbench's SQLite file, e.g. E:\data\supplychain.db.</summary>
     public string DatabasePath { get; set; } = string.Empty;
 
     /// <summary>
@@ -69,7 +69,7 @@ public sealed class BuyerViewSyncOptions
 public sealed record MspOutputCandidate(string Path, DateTime WrittenAt);
 
 /// <summary>
-/// Applies the newest daily MSP file for each division to the buyer view store.
+/// Applies the newest daily MSP file for each division to the Workbench store.
 ///
 /// File choice: prefix MSP for the division and company, no customer (ad-hoc customer runs
 /// skipped), from the latest day there is one. A browser run with the scheduled run's dates
@@ -78,13 +78,13 @@ public sealed record MspOutputCandidate(string Path, DateTime WrittenAt);
 ///
 /// Reads the Output folder only. Buyer entries in the store are never changed by a sync.
 /// </summary>
-public sealed class BuyerViewSync(
-    BuyerViewSyncOptions options,
-    BuyerViewStore store,
+public sealed class WorkbenchSync(
+    WorkbenchSyncOptions options,
+    WorkbenchStore store,
     Func<string, string, string, IEnumerable<MspOutputCandidate>> listFiles,
     Func<string, MspOutputFile> readFile,
     TimeProvider clock,
-    ILogger<BuyerViewSync> logger)
+    ILogger<WorkbenchSync> logger)
 {
     /// <summary>
     /// Lists one division's MSP files in a folder with their write times. The folder holds every
@@ -130,7 +130,7 @@ public sealed class BuyerViewSync(
             TimeSpan.FromMinutes(options.MinFileAgeMinutes));
         if (file is null)
         {
-            logger.LogWarning("[BuyerViewSync] No daily MSP file for {Division}{Company} in {Folder}",
+            logger.LogWarning("[WorkbenchSync] No daily MSP file for {Division}{Company} in {Folder}",
                 division, options.Company, options.OutputFolder);
             return new SyncRunResult(division, string.Empty, SyncRunResult.Skipped, "No daily MSP file found.");
         }
@@ -166,10 +166,10 @@ public sealed class BuyerViewSync(
 
         if (result.Result == SyncRunResult.Applied)
             logger.LogInformation(
-                "[BuyerViewSync] {Division} {File}: {Rows} rows, {New} new, {Closed} closed, {Reopened} reopened",
+                "[WorkbenchSync] {Division} {File}: {Rows} rows, {New} new, {Closed} closed, {Reopened} reopened",
                 division, fileName, result.RowsRead, result.LinesNew, result.LinesClosed, result.LinesReopened);
         else
-            logger.LogWarning("[BuyerViewSync] {Division} {File}: {Result} — {Message}",
+            logger.LogWarning("[WorkbenchSync] {Division} {File}: {Result} — {Message}",
                 division, fileName, result.Result, result.Message);
 
         return result;

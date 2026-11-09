@@ -1,69 +1,69 @@
 using System.Globalization;
 using Microsoft.Extensions.Logging;
 
-namespace Reporting.Infrastructure.Domains.SupplyChain.BuyerView;
+namespace Reporting.Infrastructure.Domains.SupplyChain.Workbench;
 
-/// <summary>Outcome of asking the buyer view sync to run.</summary>
-public enum BuyerViewSyncState { Disabled, InProgress, Completed, Failed }
+/// <summary>Outcome of asking the Workbench sync to run.</summary>
+public enum WorkbenchSyncState { Disabled, InProgress, Completed, Failed }
 
 /// <summary>What the last (or this) sync did, for the API and the log.</summary>
-public sealed record BuyerViewSyncStatus(
-    BuyerViewSyncState State,
+public sealed record WorkbenchSyncStatus(
+    WorkbenchSyncState State,
     DateTime? LastRunUtc,
     IReadOnlyList<SyncRunResult> Results,
     string? Error);
 
 /// <summary>
-/// Runs <see cref="BuyerViewSync"/> on a timer and on demand.
+/// Runs <see cref="WorkbenchSync"/> on a timer and on demand.
 ///
 /// Timer: every CheckIntervalMinutes, inside the WindowStart–WindowEnd window (server local
 /// time), so each morning's MSP file is applied soon after it lands; checks after that are
 /// skipped by the sync itself ("Already applied").
 ///
-/// On demand: <see cref="RunNowAsync"/>, called by POST /api/v1/supplychain/buyer-view/sync from
+/// On demand: <see cref="RunNowAsync"/>, called by POST /api/v1/supplychain/workbench/sync from
 /// a Windows scheduled task on SRXWEBAPP1. That is the safety net for the in-process timer, which
 /// only runs while the IIS worker is alive (the exchange-rate sync's timer was silently dead for
 /// four months in 2026 for that reason).
 ///
-/// Off unless BuyerViewSync:Enabled is true. Only one sync runs at a time.
+/// Off unless WorkbenchSync:Enabled is true. Only one sync runs at a time.
 /// Pattern: mirrors ExchangeRateSyncService (Timer + SemaphoreSlim + last status).
 /// </summary>
-public sealed class BuyerViewSyncService : IDisposable
+public sealed class WorkbenchSyncService : IDisposable
 {
-    private readonly BuyerViewSyncOptions _options;
+    private readonly WorkbenchSyncOptions _options;
     private readonly Func<IReadOnlyList<SyncRunResult>> _runSync;
     private readonly TimeProvider _clock;
-    private readonly ILogger<BuyerViewSyncService> _logger;
+    private readonly ILogger<WorkbenchSyncService> _logger;
     private readonly SemaphoreSlim _lock = new(1, 1);
     private readonly ITimer? _timer;
 
-    public BuyerViewSyncStatus LastStatus { get; private set; }
+    public WorkbenchSyncStatus LastStatus { get; private set; }
 
     public bool Enabled => _options.Enabled;
 
-    public BuyerViewSyncService(
-        BuyerViewSyncOptions options,
+    public WorkbenchSyncService(
+        WorkbenchSyncOptions options,
         Func<IReadOnlyList<SyncRunResult>> runSync,
         TimeProvider clock,
-        ILogger<BuyerViewSyncService> logger)
+        ILogger<WorkbenchSyncService> logger)
     {
         _options = options;
         _runSync = runSync;
         _clock = clock;
         _logger = logger;
-        LastStatus = new BuyerViewSyncStatus(
-            options.Enabled ? BuyerViewSyncState.Completed : BuyerViewSyncState.Disabled, null, [], null);
+        LastStatus = new WorkbenchSyncStatus(
+            options.Enabled ? WorkbenchSyncState.Completed : WorkbenchSyncState.Disabled, null, [], null);
 
         if (!options.Enabled)
         {
-            _logger.LogInformation("[BuyerViewSync] Disabled via configuration (BuyerViewSync:Enabled=false)");
+            _logger.LogInformation("[WorkbenchSync] Disabled via configuration (WorkbenchSync:Enabled=false)");
             return;
         }
 
         var interval = TimeSpan.FromMinutes(options.CheckIntervalMinutes);
         _timer = clock.CreateTimer(_ => _ = RunIfDueAsync(), null, interval, interval);
         _logger.LogInformation(
-            "[BuyerViewSync] Enabled: divisions {Divisions}, every {Minutes} min between {Start} and {End}, from {Folder}",
+            "[WorkbenchSync] Enabled: divisions {Divisions}, every {Minutes} min between {Start} and {End}, from {Folder}",
             string.Join(",", options.DivisionsToSync), options.CheckIntervalMinutes, options.WindowStart, options.WindowEnd,
             options.OutputFolder);
     }
@@ -84,13 +84,13 @@ public sealed class BuyerViewSyncService : IDisposable
     /// Runs the sync now, unless it is disabled or already running. Never throws: a failure is
     /// returned (and kept in <see cref="LastStatus"/>) so the caller and the log both see it.
     /// </summary>
-    public async Task<BuyerViewSyncStatus> RunNowAsync(CancellationToken ct = default)
+    public async Task<WorkbenchSyncStatus> RunNowAsync(CancellationToken ct = default)
     {
         if (!_options.Enabled)
-            return LastStatus with { State = BuyerViewSyncState.Disabled };
+            return LastStatus with { State = WorkbenchSyncState.Disabled };
 
         if (!await _lock.WaitAsync(0, ct).ConfigureAwait(false))
-            return LastStatus with { State = BuyerViewSyncState.InProgress };
+            return LastStatus with { State = WorkbenchSyncState.InProgress };
 
         try
         {
@@ -99,15 +99,15 @@ public sealed class BuyerViewSyncService : IDisposable
             {
                 var results = await Task.Run(_runSync, ct).ConfigureAwait(false);
                 var state = results.Any(r => r.Result == SyncRunResult.Failed)
-                    ? BuyerViewSyncState.Failed
-                    : BuyerViewSyncState.Completed;
-                LastStatus = new BuyerViewSyncStatus(state, startedUtc, results, null);
+                    ? WorkbenchSyncState.Failed
+                    : WorkbenchSyncState.Completed;
+                LastStatus = new WorkbenchSyncStatus(state, startedUtc, results, null);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 // Store or folder unreachable: keep the service alive, report it, retry next check.
-                _logger.LogError(ex, "[BuyerViewSync] Sync failed");
-                LastStatus = new BuyerViewSyncStatus(BuyerViewSyncState.Failed, startedUtc, [], ex.Message);
+                _logger.LogError(ex, "[WorkbenchSync] Sync failed");
+                LastStatus = new WorkbenchSyncStatus(WorkbenchSyncState.Failed, startedUtc, [], ex.Message);
             }
             return LastStatus;
         }

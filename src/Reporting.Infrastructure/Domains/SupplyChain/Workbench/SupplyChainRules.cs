@@ -1,7 +1,7 @@
-namespace Reporting.Infrastructure.Domains.SupplyChain.BuyerView;
+namespace Reporting.Infrastructure.Domains.SupplyChain.Workbench;
 
 /// <summary>
-/// The tunable values behind the buyer view's business rules. Bound from the <c>SupplyChainRules</c>
+/// The tunable values behind the Workbench's business rules. Bound from the <c>SupplyChainRules</c>
 /// configuration section so a rename or a new status is a settings change, not a deploy.
 ///
 /// Lists default to empty here and take their values from appsettings.json: .NET configuration

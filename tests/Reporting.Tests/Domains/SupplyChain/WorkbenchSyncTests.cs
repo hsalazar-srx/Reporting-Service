@@ -3,23 +3,23 @@ using FluentAssertions;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
-using Reporting.Infrastructure.Domains.SupplyChain.BuyerView;
+using Reporting.Infrastructure.Domains.SupplyChain.Workbench;
 using Reporting.Infrastructure.Domains.SupplyChain.MspOutput;
-using static Reporting.Tests.Domains.SupplyChain.BuyerViewStoreTests;
+using static Reporting.Tests.Domains.SupplyChain.WorkbenchStoreTests;
 
 namespace Reporting.Tests.Domains.SupplyChain;
 
-public sealed class BuyerViewSyncTests : IDisposable
+public sealed class WorkbenchSyncTests : IDisposable
 {
-    private readonly string _path = Path.Combine(Path.GetTempPath(), $"buyerview-{Guid.NewGuid():N}.db");
-    private readonly BuyerViewStore _store;
+    private readonly string _path = Path.Combine(Path.GetTempPath(), $"workbench-{Guid.NewGuid():N}.db");
+    private readonly WorkbenchStore _store;
     private readonly FixedClock _clock = new(new DateTime(2026, 11, 3, 9, 0, 0));
     private readonly List<MspOutputCandidate> _files = [];
     private readonly Dictionary<string, Func<MspOutputFile>> _contents = [];
 
-    private static readonly BuyerViewSyncOptions Options = new() { OutputFolder = @"\\SRXAPP03\MSP-test\Output" };
+    private static readonly WorkbenchSyncOptions Options = new() { OutputFolder = @"\\SRXAPP03\MSP-test\Output" };
 
-    public BuyerViewSyncTests() => _store = new BuyerViewStore(_path);
+    public WorkbenchSyncTests() => _store = new WorkbenchStore(_path);
 
     public void Dispose()
     {
@@ -42,8 +42,8 @@ public sealed class BuyerViewSyncTests : IDisposable
         _contents[$@"\\SRXAPP03\MSP-test\Output\{name}"] = () => new MspOutputFile([], lines);
     }
 
-    private BuyerViewSync Sync() => new(Options, _store, (_, _, _) => _files, path => _contents[path](), _clock,
-        NullLogger<BuyerViewSync>.Instance);
+    private WorkbenchSync Sync() => new(Options, _store, (_, _, _) => _files, path => _contents[path](), _clock,
+        NullLogger<WorkbenchSync>.Instance);
 
     private static MspOutputLine[] Lines(int count) =>
         [Header("9118010"), .. Enumerable.Range(1, count - 1).Select(i => Component("9118010", $"ITEM{i}"))];
@@ -64,7 +64,7 @@ public sealed class BuyerViewSyncTests : IDisposable
     [Fact]
     public void PickLatestDailyFile_TakesTheNewestDay()
     {
-        var picked = BuyerViewSync.PickLatestDailyFile(
+        var picked = WorkbenchSync.PickLatestDailyFile(
             [
                 File_("MSP2027050220241102D100.xlsx", new DateTime(2026, 11, 2, 5, 51, 0)),
                 File_("MSP2027050320241103D100.xlsx", new DateTime(2026, 11, 3, 5, 57, 0)),
@@ -76,7 +76,7 @@ public sealed class BuyerViewSyncTests : IDisposable
     [Fact]
     public void PickLatestDailyFile_IgnoresCustomerRunsOtherDivisionsAndOtherReports()
     {
-        var picked = BuyerViewSync.PickLatestDailyFile(
+        var picked = WorkbenchSync.PickLatestDailyFile(
             [
                 File_("MSP2027050220241102D100.xlsx", new DateTime(2026, 11, 2, 5, 51, 0)),
                 File_("MSP2027050320241103D100THERMO FISHER.xlsx", new DateTime(2026, 11, 3, 8, 0, 0)),
@@ -91,7 +91,7 @@ public sealed class BuyerViewSyncTests : IDisposable
     [Fact]
     public void PickLatestDailyFile_TwoFilesOnOneDay_TakesTheEarliest()
     {
-        var picked = BuyerViewSync.PickLatestDailyFile(
+        var picked = WorkbenchSync.PickLatestDailyFile(
             [
                 File_("MSP2027060320241103D100.xlsx", new DateTime(2026, 11, 3, 8, 30, 0)), // re-run with other dates
                 File_("MSP2027050320241103D100.xlsx", new DateTime(2026, 11, 3, 5, 57, 0)),
@@ -103,7 +103,7 @@ public sealed class BuyerViewSyncTests : IDisposable
     [Fact]
     public void PickLatestDailyFile_FileStillBeingWritten_IsLeftForTheNextRun()
     {
-        var picked = BuyerViewSync.PickLatestDailyFile(
+        var picked = WorkbenchSync.PickLatestDailyFile(
             [
                 File_("MSP2027050220241102D100.xlsx", new DateTime(2026, 11, 2, 5, 51, 0)),
                 File_("MSP2027050320241103D100.xlsx", Now.AddMinutes(-2)),
@@ -120,21 +120,21 @@ public sealed class BuyerViewSyncTests : IDisposable
         // Configuration binding appends to a list; a default of ["D"] once made appsettings'
         // ["D"] sync Melbourne twice (local test, 2026-11-03).
         var options = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?> { ["BuyerViewSync:Divisions:0"] = "D" })
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["WorkbenchSync:Divisions:0"] = "D" })
             .Build()
-            .GetSection(BuyerViewSyncOptions.SectionName)
-            .Get<BuyerViewSyncOptions>()!;
+            .GetSection(WorkbenchSyncOptions.SectionName)
+            .Get<WorkbenchSyncOptions>()!;
 
         options.DivisionsToSync.Should().Equal("D");
     }
 
     [Fact]
     public void DivisionsToSync_NoneConfigured_IsMelbourne() =>
-        new BuyerViewSyncOptions().DivisionsToSync.Should().Equal("D");
+        new WorkbenchSyncOptions().DivisionsToSync.Should().Equal("D");
 
     [Fact]
     public void DivisionsToSync_RepeatsAndCase_AreNormalised() =>
-        new BuyerViewSyncOptions { Divisions = ["d", "L", "D", " "] }.DivisionsToSync.Should().Equal("D", "L");
+        new WorkbenchSyncOptions { Divisions = ["d", "L", "D", " "] }.DivisionsToSync.Should().Equal("D", "L");
 
     // ── Runs ─────────────────────────────────────────────────────────────────
 

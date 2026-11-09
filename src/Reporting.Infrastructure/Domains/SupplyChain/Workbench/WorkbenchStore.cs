@@ -3,7 +3,7 @@ using Dapper;
 using Microsoft.Data.Sqlite;
 using Reporting.Infrastructure.Domains.SupplyChain.MspOutput;
 
-namespace Reporting.Infrastructure.Domains.SupplyChain.BuyerView;
+namespace Reporting.Infrastructure.Domains.SupplyChain.Workbench;
 
 /// <summary>What one sync did to the store.</summary>
 public sealed record SyncRunResult(
@@ -23,7 +23,7 @@ public sealed record SyncRunResult(
 }
 
 /// <summary>
-/// The buyer view's own SQLite file: the lines MSP reports (refreshed by each sync), the buyers'
+/// The Workbench's own SQLite file: the lines MSP reports (refreshed by each sync), the buyers'
 /// entries against them, a log of every buyer edit, and a record of each sync.
 ///
 /// This is the only thing Reporting-Service writes; its sources (MOVEX, DBSRV, the MSP output
@@ -32,7 +32,7 @@ public sealed record SyncRunResult(
 /// Lines are keyed by division + <see cref="MspOutputLine.Key"/> (MOVEX identifiers), so buyer
 /// entries survive every sync and can move to Oskar unchanged. Dates are stored as yyyy-MM-dd text.
 /// </summary>
-public sealed class BuyerViewStore(string databasePath, int busyTimeoutSeconds = 5)
+public sealed class WorkbenchStore(string databasePath, int busyTimeoutSeconds = 5)
 {
     public const int SchemaVersion = 1;
 
@@ -185,7 +185,7 @@ public sealed class BuyerViewStore(string databasePath, int busyTimeoutSeconds =
             connection.Execute("INSERT INTO SchemaInfo (Version) VALUES (@SchemaVersion);", new { SchemaVersion });
         else if (version > SchemaVersion)
             throw new InvalidOperationException(
-                $"Buyer view database {databasePath} is schema version {version}; this build knows only up to {SchemaVersion}.");
+                $"Workbench database {databasePath} is schema version {version}; this build knows only up to {SchemaVersion}.");
     }
 
     // ---- Line entries --------------------------------------------------------------------------

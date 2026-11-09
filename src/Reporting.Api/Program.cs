@@ -10,7 +10,7 @@ using Reporting.Infrastructure.Domains.CostManagement;
 using Reporting.Infrastructure.Domains.Finance;
 using Reporting.Infrastructure.Domains.InventoryManagement;
 using Reporting.Infrastructure.Domains.SupplyChain;
-using Reporting.Infrastructure.Domains.SupplyChain.BuyerView;
+using Reporting.Infrastructure.Domains.SupplyChain.Workbench;
 using Reporting.Infrastructure.Domains.SupplyChain.MspOutput;
 using Reporting.Infrastructure.ExchangeRate;
 using Reporting.Infrastructure.Pipeline;
@@ -110,32 +110,32 @@ try
             () => sp.GetRequiredService<Db2ExchangeRateWriter>(),
             sp.GetRequiredService<ILogger<ExchangeRateSyncService>>()));
 
-    // ── Supply Chain buyer view sync ──────────────────────────────────────────────
-    // Reads the legacy MSP's daily output files (SRXAPP03, read-only) into the buyer view's
-    // SQLite file — the only thing this service writes. Off unless BuyerViewSync:Enabled=true.
-    var buyerViewOptions = builder.Configuration.GetSection(BuyerViewSyncOptions.SectionName)
-        .Get<BuyerViewSyncOptions>() ?? new BuyerViewSyncOptions();
-    builder.Services.AddSingleton(buyerViewOptions);
-    builder.Services.AddSingleton(sp => new BuyerViewSyncService(
-        buyerViewOptions,
+    // ── Supply Chain Workbench sync ──────────────────────────────────────────────
+    // Reads the legacy MSP's daily output files (SRXAPP03, read-only) into the Workbench's
+    // SQLite file — the only thing this service writes. Off unless WorkbenchSync:Enabled=true.
+    var workbenchOptions = builder.Configuration.GetSection(WorkbenchSyncOptions.SectionName)
+        .Get<WorkbenchSyncOptions>() ?? new WorkbenchSyncOptions();
+    builder.Services.AddSingleton(workbenchOptions);
+    builder.Services.AddSingleton(sp => new WorkbenchSyncService(
+        workbenchOptions,
         () =>
         {
             // SRXAPP03 is in the untrusted CORP domain: connect as its read-only account for the run.
             using var share = NetworkShareConnection.Open(
-                buyerViewOptions.OutputFolder, buyerViewOptions.ShareUser, buyerViewOptions.SharePassword);
-            return new BuyerViewSync(
-                buyerViewOptions,
-                new BuyerViewStore(buyerViewOptions.DatabasePath),
-                BuyerViewSync.ListFolder,
+                workbenchOptions.OutputFolder, workbenchOptions.ShareUser, workbenchOptions.SharePassword);
+            return new WorkbenchSync(
+                workbenchOptions,
+                new WorkbenchStore(workbenchOptions.DatabasePath),
+                WorkbenchSync.ListFolder,
                 MspOutputReader.Read,
                 TimeProvider.System,
-                sp.GetRequiredService<ILogger<BuyerViewSync>>()).Run();
+                sp.GetRequiredService<ILogger<WorkbenchSync>>()).Run();
         },
         TimeProvider.System,
-        sp.GetRequiredService<ILogger<BuyerViewSyncService>>()));
+        sp.GetRequiredService<ILogger<WorkbenchSyncService>>()));
 
     // The entry API (PATCH entry, GET categories) over the same SQLite file. Active when DatabasePath is set.
-    builder.Services.AddBuyerViewEntries(builder.Configuration);
+    builder.Services.AddWorkbenchEntries(builder.Configuration);
 
     // ── Report pipeline ───────────────────────────────────────────────────────────
     // Data fetchers — one per report ID
@@ -287,10 +287,10 @@ try
         Log.Warning(ex, "Exchange rate sync startup failed — service will retry on next scheduled run");
     }
 
-    // ── Startup: create the buyer view sync so its timer starts (it logs whether it is enabled).
+    // ── Startup: create the Workbench sync so its timer starts (it logs whether it is enabled).
     // No sync runs at startup: the timer waits for its window, or the scheduled task calls POST sync.
-    app.Services.GetRequiredService<BuyerViewSyncService>();
-    app.Services.InitialiseBuyerViewEntries();
+    app.Services.GetRequiredService<WorkbenchSyncService>();
+    app.Services.InitialiseWorkbenchEntries();
 
     // ── Middleware pipeline ───────────────────────────────────────────────────────
     app.UseSerilogRequestLogging();

@@ -1,6 +1,6 @@
 using Dapper;
 using Microsoft.Data.Sqlite;
-using Reporting.Infrastructure.Domains.SupplyChain.BuyerView;
+using Reporting.Infrastructure.Domains.SupplyChain.Workbench;
 using Reporting.Infrastructure.Domains.SupplyChain.MspOutput;
 
 namespace Reporting.Tests.Domains.SupplyChain;
@@ -25,13 +25,13 @@ public abstract class LineEntryTestBase : IDisposable
 
     protected static readonly DateTime Now = new(2026, 11, 9, 1, 0, 0, DateTimeKind.Utc);
 
-    private readonly string _path = Path.Combine(Path.GetTempPath(), $"buyerview-entry-{Guid.NewGuid():N}.db");
-    protected readonly BuyerViewStore Store;
+    private readonly string _path = Path.Combine(Path.GetTempPath(), $"workbench-entry-{Guid.NewGuid():N}.db");
+    protected readonly WorkbenchStore Store;
     protected DateTime Clock = Now;
 
     protected LineEntryTestBase(int busyTimeoutSeconds = 5)
     {
-        Store = new BuyerViewStore(_path, busyTimeoutSeconds);
+        Store = new WorkbenchStore(_path, busyTimeoutSeconds);
         Store.EnsureSchema();
         Store.SeedCategories([("Expediting", null), ("Received", null), ("In-Transit", null), ("Retired thing", null)]);
         Store.RetireCategory("Retired thing");
@@ -39,10 +39,10 @@ public abstract class LineEntryTestBase : IDisposable
         var day = new DateOnly(2026, 11, 9);
         Store.ApplySnapshot(Division, "MSP-20261109.xlsx", day.ToDateTime(new TimeOnly(5, 50)), day,
         [
-            BuyerViewStoreTests.Header(Mo),
-            BuyerViewStoreTests.Component(Mo, "ITEM1") with { Buyer = OwnBuyer },
-            BuyerViewStoreTests.Component(Mo, "ITEM2") with { Buyer = OtherBuyer },
-            BuyerViewStoreTests.Component(Mo, "ITEM3") with { Buyer = GenericBuyer },
+            WorkbenchStoreTests.Header(Mo),
+            WorkbenchStoreTests.Component(Mo, "ITEM1") with { Buyer = OwnBuyer },
+            WorkbenchStoreTests.Component(Mo, "ITEM2") with { Buyer = OtherBuyer },
+            WorkbenchStoreTests.Component(Mo, "ITEM3") with { Buyer = GenericBuyer },
         ], Now, Now.AddMinutes(1));
     }
 

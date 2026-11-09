@@ -1,5 +1,5 @@
 using FluentAssertions;
-using Reporting.Infrastructure.Domains.SupplyChain.BuyerView;
+using Reporting.Infrastructure.Domains.SupplyChain.Workbench;
 
 namespace Reporting.Tests.Domains.SupplyChain;
 
@@ -82,7 +82,7 @@ public sealed class LineEntrySaveTests : LineEntryTestBase
     {
         var day = new DateOnly(2026, 11, 10);
         Store.ApplySnapshot(Division, "MSP-20261110.xlsx", day.ToDateTime(new TimeOnly(5, 50)), day,
-            [BuyerViewStoreTests.Header(Mo)], Now, Now.AddMinutes(1));   // the three components are now closed
+            [WorkbenchStoreTests.Header(Mo)], Now, Now.AddMinutes(1));   // the three components are now closed
 
         var result = Service().Update(Planner(), Division, OwnLine, new EntryUpdate(PlannersNotes: "Still needed"));
 

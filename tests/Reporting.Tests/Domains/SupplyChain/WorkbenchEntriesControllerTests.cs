@@ -4,19 +4,19 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Reporting.Api.Controllers;
 using Reporting.Api.Models;
-using Reporting.Infrastructure.Domains.SupplyChain.BuyerView;
+using Reporting.Infrastructure.Domains.SupplyChain.Workbench;
 
 namespace Reporting.Tests.Domains.SupplyChain;
 
 /// <summary>Builds the controller as SM-Portal would call it: identity in the X-SC-User and X-SC-Role headers.</summary>
 public abstract class EntriesControllerTestBase(int busyTimeoutSeconds = 5) : LineEntryTestBase(busyTimeoutSeconds)
 {
-    protected BuyerViewEntriesController Controller(string? user = @"SRXGLOBAL\abuyer01", string? role = "buyer",
+    protected WorkbenchEntriesController Controller(string? user = @"SRXGLOBAL\abuyer01", string? role = "buyer",
         bool configured = true)
     {
         var controller = configured
-            ? new BuyerViewEntriesController(Store, Service())
-            : new BuyerViewEntriesController();
+            ? new WorkbenchEntriesController(Store, Service())
+            : new WorkbenchEntriesController();
         var http = new DefaultHttpContext { TraceIdentifier = "trace-1" };
         if (user is not null) http.Request.Headers[SupplyChainCaller.UserHeader] = user;
         if (role is not null) http.Request.Headers[SupplyChainCaller.RoleHeader] = role;
@@ -37,7 +37,7 @@ public abstract class EntriesControllerTestBase(int busyTimeoutSeconds = 5) : Li
 }
 
 /// <summary>PATCH entry and GET categories: each service result mapped to its HTTP status.</summary>
-public sealed class BuyerViewEntriesControllerTests : EntriesControllerTestBase
+public sealed class WorkbenchEntriesControllerTests : EntriesControllerTestBase
 {
     // ---- who is calling -------------------------------------------------------------------
 
@@ -157,11 +157,11 @@ public sealed class BuyerViewEntriesControllerTests : EntriesControllerTestBase
     }
 
     [Fact]
-    public void Patch_WhenTheBuyerViewStoreIsNotConfigured_Is503()
+    public void Patch_WhenTheWorkbenchStoreIsNotConfigured_Is503()
     {
         var result = Controller(configured: false).Patch(Request(OwnLine, category: "Expediting"));
 
-        Body<ErrorResponse>(result, 503).Code.Should().Be("BUYER_VIEW_NOT_CONFIGURED");
+        Body<ErrorResponse>(result, 503).Code.Should().Be("WORKBENCH_NOT_CONFIGURED");
     }
 
     // ---- categories -----------------------------------------------------------------------
@@ -180,12 +180,12 @@ public sealed class BuyerViewEntriesControllerTests : EntriesControllerTestBase
     {
         var result = Controller(configured: false).Categories();
 
-        Body<ErrorResponse>(result, 503).Code.Should().Be("BUYER_VIEW_NOT_CONFIGURED");
+        Body<ErrorResponse>(result, 503).Code.Should().Be("WORKBENCH_NOT_CONFIGURED");
     }
 }
 
 /// <summary>A save that cannot get the lock answers 503 with a Retry-After, not a server error.</summary>
-public sealed class BuyerViewEntriesControllerBusyTests() : EntriesControllerTestBase(busyTimeoutSeconds: 1)
+public sealed class WorkbenchEntriesControllerBusyTests() : EntriesControllerTestBase(busyTimeoutSeconds: 1)
 {
     [Fact]
     public void Patch_WhenTheStoreStaysLocked_Is503WithRetryAfter()

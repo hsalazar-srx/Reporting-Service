@@ -1,6 +1,6 @@
 using Microsoft.Data.Sqlite;
 
-namespace Reporting.Infrastructure.Domains.SupplyChain.BuyerView;
+namespace Reporting.Infrastructure.Domains.SupplyChain.Workbench;
 
 /// <summary>
 /// What a caller wants to change on a line's entry. A field left null is not touched; an empty or
@@ -65,7 +65,7 @@ public sealed record EntryUpdateResult(
 /// the transaction that relies on it. A request is all-or-nothing: if any field is refused, none is saved.
 /// A line the caller may not see is reported as not found, so a buyer cannot probe other buyers' lines.
 /// </summary>
-public sealed class LineEntryService(BuyerViewStore store, SupplyChainRules rules, Func<DateTime>? utcNow = null)
+public sealed class LineEntryService(WorkbenchStore store, SupplyChainRules rules, Func<DateTime>? utcNow = null)
 {
     /// <summary>Longest Details or Planners Notes accepted. A guard against pasted documents, not a business rule.</summary>
     public const int MaxTextLength = 1000;
@@ -85,7 +85,7 @@ public sealed class LineEntryService(BuyerViewStore store, SupplyChainRules rule
         {
             // Another writer kept the lock past the wait limit. Nothing was committed.
             return new EntryUpdateResult(EntryUpdateStatus.Busy, Message:
-                "The buyer view is busy saving someone else's change; please try again in a moment.");
+                "The Workbench is busy saving someone else's change; please try again in a moment.");
         }
     }
 

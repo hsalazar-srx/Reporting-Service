@@ -1,4 +1,4 @@
-namespace Reporting.Infrastructure.Domains.SupplyChain.BuyerView;
+namespace Reporting.Infrastructure.Domains.SupplyChain.Workbench;
 
 /// <summary>One entry of the Category menu.</summary>
 public sealed record CategoryEntry(string Name, string? Example, bool IsActive);

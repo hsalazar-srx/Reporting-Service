@@ -1,4 +1,4 @@
-namespace Reporting.Infrastructure.Domains.SupplyChain.BuyerView;
+namespace Reporting.Infrastructure.Domains.SupplyChain.Workbench;
 
 public enum SupplyChainRole
 {

@@ -1,21 +1,21 @@
 using Dapper;
 using FluentAssertions;
 using Microsoft.Data.Sqlite;
-using Reporting.Infrastructure.Domains.SupplyChain.BuyerView;
+using Reporting.Infrastructure.Domains.SupplyChain.Workbench;
 using Reporting.Infrastructure.Domains.SupplyChain.MspOutput;
 
 namespace Reporting.Tests.Domains.SupplyChain;
 
-public sealed class BuyerViewStoreTests : IDisposable
+public sealed class WorkbenchStoreTests : IDisposable
 {
-    private readonly string _path = Path.Combine(Path.GetTempPath(), $"buyerview-{Guid.NewGuid():N}.db");
-    private readonly BuyerViewStore _store;
+    private readonly string _path = Path.Combine(Path.GetTempPath(), $"workbench-{Guid.NewGuid():N}.db");
+    private readonly WorkbenchStore _store;
 
     private static readonly DateTime Started = new(2026, 11, 3, 6, 0, 0, DateTimeKind.Utc);
 
-    public BuyerViewStoreTests()
+    public WorkbenchStoreTests()
     {
-        _store = new BuyerViewStore(_path);
+        _store = new WorkbenchStore(_path);
         _store.EnsureSchema();
     }
 

@@ -1,7 +1,7 @@
 using Dapper;
 using Microsoft.Data.Sqlite;
 
-namespace Reporting.Infrastructure.Domains.SupplyChain.BuyerView;
+namespace Reporting.Infrastructure.Domains.SupplyChain.Workbench;
 
 /// <summary>The part of a line the entry rules need: who holds it, and whether it is a real buyer line.</summary>
 public sealed record LineState(string? Buyer, bool IsMoHeader, string? ClosedDate);
@@ -76,7 +76,7 @@ public sealed class EntryTransaction : IDisposable
     /// <summary>Writes the changed fields, one <c>EntryChange</c> row for each, and returns the entry as saved.</summary>
     public LineEntryRecord Save(IReadOnlyList<FieldChange> changes, string user, DateTime nowUtc)
     {
-        var saved = Current with { UpdatedBy = user, UpdatedUtc = BuyerViewStore.Stamp(nowUtc) };
+        var saved = Current with { UpdatedBy = user, UpdatedUtc = WorkbenchStore.Stamp(nowUtc) };
         foreach (var change in changes)
         {
             saved = change.Field switch

@@ -1,6 +1,6 @@
 using Dapper;
 using FluentAssertions;
-using Reporting.Infrastructure.Domains.SupplyChain.BuyerView;
+using Reporting.Infrastructure.Domains.SupplyChain.Workbench;
 
 namespace Reporting.Tests.Domains.SupplyChain;
 
@@ -31,7 +31,7 @@ public sealed class LineEntryBusyTests() : LineEntryTestBase(busyTimeoutSeconds:
     [InlineData(-1)]
     public void AWaitLimitBelowOneSecond_IsRefused(int seconds)
     {
-        var act = () => new BuyerViewStore(Path.Combine(Path.GetTempPath(), "never-created.db"), seconds);
+        var act = () => new WorkbenchStore(Path.Combine(Path.GetTempPath(), "never-created.db"), seconds);
 
         act.Should().Throw<ArgumentOutOfRangeException>().WithMessage("*busyTimeoutSeconds*");
     }

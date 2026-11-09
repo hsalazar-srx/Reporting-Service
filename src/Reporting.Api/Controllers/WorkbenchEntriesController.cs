@@ -1,23 +1,23 @@
 using Microsoft.AspNetCore.Mvc;
 using Reporting.Api.Models;
-using Reporting.Infrastructure.Domains.SupplyChain.BuyerView;
+using Reporting.Infrastructure.Domains.SupplyChain.Workbench;
 
 namespace Reporting.Api.Controllers;
 
 /// <summary>
-/// Supply Chain buyer view: a person's entry against a line, and the Category menu.
+/// Supply Chain Workbench: a person's entry against a line, and the Category menu.
 ///
 /// Authentication: X-API-Key (ApiKeyMiddleware, applied globally). SM-Portal is the only holder of the key,
 /// so it is trusted to say who is calling: X-SC-User (SRXGLOBAL\name) and X-SC-Role (buyer, planner or
-/// manager), resolved from the person's AD groups. Which lines a buyer owns comes from the buyer view store.
+/// manager), resolved from the person's AD groups. Which lines a buyer owns comes from the Workbench store.
 ///
-/// Both dependencies are optional: without a DatabasePath the buyer view is not configured and every
-/// action answers 503 BUYER_VIEW_NOT_CONFIGURED.
+/// Both dependencies are optional: without a DatabasePath the Workbench is not configured and every
+/// action answers 503 WORKBENCH_NOT_CONFIGURED.
 /// </summary>
 [ApiController]
-[Route("api/v1/supplychain/buyer-view")]
+[Route("api/v1/supplychain/workbench")]
 [Produces("application/json")]
-public sealed class BuyerViewEntriesController(BuyerViewStore? store = null, LineEntryService? entries = null)
+public sealed class WorkbenchEntriesController(WorkbenchStore? store = null, LineEntryService? entries = null)
     : ControllerBase
 {
     /// <summary>Seconds a client is told to wait before saving again when the store is busy.</summary>
@@ -32,7 +32,7 @@ public sealed class BuyerViewEntriesController(BuyerViewStore? store = null, Lin
     /// <response code="403">The caller may not change one of the fields. Nothing was saved.</response>
     /// <response code="404">No such line, or not one the caller may see.</response>
     /// <response code="409">The screen was stale for a field being changed. Returns who changed it and the current entry.</response>
-    /// <response code="503">The buyer view is not configured, or another save held the lock; retry after the `Retry-After` seconds.</response>
+    /// <response code="503">The Workbench is not configured, or another save held the lock; retry after the `Retry-After` seconds.</response>
     [HttpPatch("entry")]
     [ProducesResponseType(typeof(EntrySavedResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status400BadRequest)]
@@ -83,7 +83,7 @@ public sealed class BuyerViewEntriesController(BuyerViewStore? store = null, Lin
 
     /// <summary>The Category menu buyers choose from, in order. Retired entries are left out.</summary>
     /// <response code="200">The active menu.</response>
-    /// <response code="503">The buyer view is not configured.</response>
+    /// <response code="503">The Workbench is not configured.</response>
     [HttpGet("categories")]
     [ProducesResponseType(typeof(IReadOnlyList<CategoryDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status503ServiceUnavailable)]
@@ -123,12 +123,12 @@ public sealed class BuyerViewEntriesController(BuyerViewStore? store = null, Lin
             : new LineEntryDto(entry.Category, entry.Details, entry.PlannersNotes, entry.UpdatedBy, entry.UpdatedUtc);
 
     private IActionResult NotConfigured() =>
-        Error(503, "BUYER_VIEW_NOT_CONFIGURED", "The buyer view database is not configured on this server.");
+        Error(503, "WORKBENCH_NOT_CONFIGURED", "The Workbench database is not configured on this server.");
 
     private IActionResult Busy(string? message)
     {
         Response.Headers["Retry-After"] = RetryAfterSeconds.ToString();
-        return Error(503, "STORE_BUSY", message ?? "The buyer view is busy; please try again in a moment.");
+        return Error(503, "STORE_BUSY", message ?? "The Workbench is busy; please try again in a moment.");
     }
 
     private IActionResult Error(int status, string code, string message) =>

@@ -1,7 +1,7 @@
 namespace Reporting.Api.Models;
 
 /// <summary>
-/// Body of PATCH api/v1/supplychain/buyer-view/entry. The line is named in the body, not the URL: a line key
+/// Body of PATCH api/v1/supplychain/workbench/entry. The line is named in the body, not the URL: a line key
 /// looks like <c>9118010|ITEM|1</c> and an item code containing a slash would not survive IIS in a path.
 ///
 /// A field left out (or null) is not changed; an empty string clears it.

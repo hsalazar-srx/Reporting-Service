@@ -1,5 +1,5 @@
 using FluentAssertions;
-using Reporting.Infrastructure.Domains.SupplyChain.BuyerView;
+using Reporting.Infrastructure.Domains.SupplyChain.Workbench;
 
 namespace Reporting.Tests.Domains.SupplyChain;
 
@@ -10,12 +10,12 @@ namespace Reporting.Tests.Domains.SupplyChain;
 /// </summary>
 public sealed class BuyerAccountTests : IDisposable
 {
-    private readonly string _path = Path.Combine(Path.GetTempPath(), $"buyerview-acct-{Guid.NewGuid():N}.db");
-    private readonly BuyerViewStore _store;
+    private readonly string _path = Path.Combine(Path.GetTempPath(), $"workbench-acct-{Guid.NewGuid():N}.db");
+    private readonly WorkbenchStore _store;
 
     public BuyerAccountTests()
     {
-        _store = new BuyerViewStore(_path);
+        _store = new WorkbenchStore(_path);
         _store.EnsureSchema();
     }
 
@@ -31,7 +31,7 @@ public sealed class BuyerAccountTests : IDisposable
     [InlineData("hsalazar@srxglobal.com", "HSALAZAR")]
     [InlineData("  ABuyer01 ", "ABUYER01")]
     public void NormaliseUser_StripsTheDomainAndUppercases(string user, string expected) =>
-        BuyerViewStore.NormaliseUser(user).Should().Be(expected);
+        WorkbenchStore.NormaliseUser(user).Should().Be(expected);
 
     [Fact]
     public void NoOverride_TheAccountNameIsTheBuyerCode() =>

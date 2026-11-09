@@ -1,5 +1,5 @@
 using FluentAssertions;
-using Reporting.Infrastructure.Domains.SupplyChain.BuyerView;
+using Reporting.Infrastructure.Domains.SupplyChain.Workbench;
 
 namespace Reporting.Tests.Domains.SupplyChain;
 
@@ -9,12 +9,12 @@ namespace Reporting.Tests.Domains.SupplyChain;
 /// </summary>
 public sealed class CategoryMenuTests : IDisposable
 {
-    private readonly string _path = Path.Combine(Path.GetTempPath(), $"buyerview-cat-{Guid.NewGuid():N}.db");
-    private readonly BuyerViewStore _store;
+    private readonly string _path = Path.Combine(Path.GetTempPath(), $"workbench-cat-{Guid.NewGuid():N}.db");
+    private readonly WorkbenchStore _store;
 
     public CategoryMenuTests()
     {
-        _store = new BuyerViewStore(_path);
+        _store = new WorkbenchStore(_path);
         _store.EnsureSchema();
     }
 
