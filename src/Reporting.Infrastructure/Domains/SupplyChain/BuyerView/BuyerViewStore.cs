@@ -32,7 +32,7 @@ public sealed record SyncRunResult(
 /// Lines are keyed by division + <see cref="MspOutputLine.Key"/> (MOVEX identifiers), so buyer
 /// entries survive every sync and can move to Oskar unchanged. Dates are stored as yyyy-MM-dd text.
 /// </summary>
-public sealed class BuyerViewStore(string databasePath)
+public sealed class BuyerViewStore(string databasePath, int busyTimeoutSeconds = 5)
 {
     public const int SchemaVersion = 1;
 
@@ -41,13 +41,25 @@ public sealed class BuyerViewStore(string databasePath)
         DataSource = databasePath,
         Mode = SqliteOpenMode.ReadWriteCreate,
         Pooling = false, // release the file between operations so backups and tests can copy or delete it
+        // How long a command waits for another writer's lock before failing with "database is locked".
+        // Microsoft.Data.Sqlite retries on this timeout (default 30 s) and ignores PRAGMA busy_timeout.
+        DefaultTimeout = WaitLimit(busyTimeoutSeconds),
     }.ToString();
+
+    /// <summary>
+    /// A lock wait of 0 would mean "wait forever" to ADO.NET, so a misread setting could freeze every save;
+    /// at least one second is required.
+    /// </summary>
+    private static int WaitLimit(int seconds) =>
+        seconds >= 1
+            ? seconds
+            : throw new ArgumentOutOfRangeException("busyTimeoutSeconds", seconds,
+                "The lock wait limit must be at least 1 second; 0 would wait forever.");
 
     private SqliteConnection Open()
     {
         var connection = new SqliteConnection(_connectionString);
         connection.Open();
-        connection.Execute("PRAGMA busy_timeout = 5000;");
         return connection;
     }
 
@@ -174,6 +186,26 @@ public sealed class BuyerViewStore(string databasePath)
         else if (version > SchemaVersion)
             throw new InvalidOperationException(
                 $"Buyer view database {databasePath} is schema version {version}; this build knows only up to {SchemaVersion}.");
+    }
+
+    // ---- Line entries --------------------------------------------------------------------------
+
+    /// <summary>
+    /// Starts a write transaction over one line's entry. It takes the write lock straight away, so the
+    /// checks made before saving cannot be overtaken by another writer. Dispose it; commit to keep the changes.
+    /// </summary>
+    public EntryTransaction BeginEntryTransaction(string division, string lineKey)
+    {
+        var connection = Open();
+        try
+        {
+            return new EntryTransaction(connection, connection.BeginTransaction(deferred: false), division, lineKey);
+        }
+        catch
+        {
+            connection.Dispose();
+            throw;
+        }
     }
 
     // ---- Category menu -------------------------------------------------------------------------
@@ -394,5 +426,5 @@ public sealed class BuyerViewStore(string databasePath)
 
     private static string? Day(DateOnly? date) => date?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
-    private static string Stamp(DateTime time) => time.ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture);
+    internal static string Stamp(DateTime time) => time.ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture);
 }
