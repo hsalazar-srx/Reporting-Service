@@ -17,11 +17,61 @@ namespace Reporting.Api.Controllers;
 [ApiController]
 [Route("api/v1/supplychain/workbench")]
 [Produces("application/json")]
-public sealed class WorkbenchEntriesController(WorkbenchStore? store = null, LineEntryService? entries = null)
+public sealed class WorkbenchEntriesController(
+    WorkbenchStore? store = null, LineEntryService? entries = null, WorkbenchRowsService? rows = null)
     : ControllerBase
 {
     /// <summary>Seconds a client is told to wait before saving again when the store is busy.</summary>
     private const int RetryAfterSeconds = 2;
+
+    /// <summary>
+    /// The Workbench list: stored MSP lines with the PO status and ETA MOVEX holds now, and OK/NG. A buyer sees
+    /// their own lines; planners and managers see all (<see cref="SupplyChainPermissions"/>).
+    /// </summary>
+    /// <response code="200">The page. `liveAvailable` is false when MOVEX could not be read: the stored rows still come back.</response>
+    /// <response code="400">Identity headers missing, no division, or an `okNg` or `sort` that is not one of the allowed values.</response>
+    /// <response code="503">The Workbench is not configured.</response>
+    [HttpGet("rows")]
+    [ProducesResponseType(typeof(RowsResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status503ServiceUnavailable)]
+    public async Task<IActionResult> Rows([FromQuery] RowsRequest request, CancellationToken cancellationToken = default)
+    {
+        if (store is null || rows is null) return NotConfigured();
+
+        var user = Request.Headers[SupplyChainCaller.UserHeader].ToString();
+        var role = Request.Headers[SupplyChainCaller.RoleHeader].ToString();
+        if (!SupplyChainCaller.TryParse(user, role, out var caller))
+            return Error(400, "IDENTITY_REQUIRED",
+                $"{SupplyChainCaller.UserHeader} and {SupplyChainCaller.RoleHeader} (buyer, planner or manager) are required.");
+
+        if (string.IsNullOrWhiteSpace(request.Division))
+            return Error(400, "PARAMETER_VALIDATION_FAILED", "division is required.");
+
+        OkNg? okNg = null;
+        if (!string.IsNullOrWhiteSpace(request.OkNg))
+        {
+            if (!TryReadName<OkNg>(request.OkNg, out var parsedOkNg))
+                return Error(400, "PARAMETER_VALIDATION_FAILED", "okNg must be ok or ng.");
+            okNg = parsedOkNg;
+        }
+
+        var sort = LineSort.MoStartDate;
+        if (!string.IsNullOrWhiteSpace(request.Sort) && !TryReadName(request.Sort, out sort))
+            return Error(400, "PARAMETER_VALIDATION_FAILED",
+                $"sort must be one of: {string.Join(", ", Enum.GetNames<LineSort>().Select(ToCamel))}.");
+
+        var who = caller!.WithBuyerCodes(store.BuyerCodesFor(caller.User));
+        var query = new LineQuery(request.Division.Trim(), OwnerCodes: null,
+            Buyer: Blank(request.Buyer), Type: Blank(request.Type), Category: Blank(request.Category),
+            Search: Blank(request.Search), IncludeGone: request.IncludeGone, Sort: sort,
+            Descending: request.Descending, Page: request.Page, PageSize: request.PageSize);
+
+        var result = await rows.GetRowsAsync(who, query, okNg, request.Refresh, cancellationToken).ConfigureAwait(false);
+
+        return Ok(new RowsResponse(result.Rows.Select(ToDto).ToList(), result.Total, query.EffectivePage,
+            query.EffectivePageSize, result.LiveAvailable, HttpContext.TraceIdentifier));
+    }
 
     /// <summary>
     /// Changes a line's Category, Details or Planners Notes. What each role may change is in
@@ -115,6 +165,23 @@ public sealed class WorkbenchEntriesController(WorkbenchStore? store = null, Lin
         }
         expected = map;
         return true;
+    }
+
+    /// <summary>An enum name, any case. A number ("1") is not a name, and neither is a value outside the enum.</summary>
+    private static bool TryReadName<TEnum>(string text, out TEnum value) where TEnum : struct, Enum =>
+        Enum.TryParse(text.Trim(), ignoreCase: true, out value) && !int.TryParse(text.Trim(), out _) && Enum.IsDefined(value);
+
+    private static string ToCamel(string name) => char.ToLowerInvariant(name[0]) + name[1..];
+
+    private static string? Blank(string? text) => string.IsNullOrWhiteSpace(text) ? null : text.Trim();
+
+    private static WorkbenchRowDto ToDto(WorkbenchRow row)
+    {
+        var l = row.Line;
+        return new WorkbenchRowDto(l.LineKey, l.MoOrder, l.MoStartDate, l.Item, l.Description, l.Supplier, l.Customer,
+            l.Buyer, l.Type, l.Status, l.BuyStatus, l.ReqQty, l.QtyShort, l.PlannedDate, l.PoLine, l.ClosedDate,
+            ToDto(l.Entry), new LiveDto(row.Live.ToString(), row.PoStatus, row.Eta, row.RequestedDate),
+            row.OkNg?.ToString().ToUpperInvariant());
     }
 
     private static LineEntryDto ToDto(LineEntryRecord? entry) =>
