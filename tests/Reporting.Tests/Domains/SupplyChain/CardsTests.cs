@@ -133,6 +133,16 @@ public sealed class CardsTests
         In(card, gone).Should().BeFalse();
     }
 
+    [Theory]
+    [InlineData(Card.Ng, true)]
+    [InlineData(Card.AwaitingConfirmation, true)]
+    [InlineData(Card.NoPo, false)]
+    [InlineData(Card.OverdueToOrder, false)]
+    [InlineData(Card.NotUpdated, false)]
+    [InlineData(Card.Gone, false)]
+    public void OnlyTheCardsThatReadThePoStatusOrEta_NeedMovex(Card card, bool expected) =>
+        Cards.NeedsLive(card).Should().Be(expected);
+
     [Fact]
     public void AnUnknownCard_IsRefused() =>
         FluentActions.Invoking(() => Cards.Matches((Card)99, Row(), Context)).Should().Throw<ArgumentOutOfRangeException>();

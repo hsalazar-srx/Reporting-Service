@@ -181,6 +181,96 @@ public sealed class WorkbenchRowsServiceTests : IDisposable
         result.Rows.Should().ContainSingle().Which.Live.Should().Be(LiveData.Unavailable);
     }
 
+    // ---- cards: the same definition counts a card and lists its lines -----------------------
+
+    private static MspOutputLine NoPo(string item, string buyer) =>
+        Line(item, buyer, change: l => l with { BuyStatus = Cards.NoPoBuyStatus });
+
+    [Fact]
+    public async Task ACard_ListsOnlyItsLines_AndTheTotalCountsOnlyThem()
+    {
+        Load(NoPo("ITEM1", "BUYER1"), NoPo("ITEM2", "BUYER1"), Line("ITEM3", "BUYER1", "5308890.1.1", l => l with { BuyStatus = "Open PO" }));
+        _movex.Holds("5308890.1.1");
+
+        var result = await Service().GetRowsAsync(Manager, Query(), null, card: Card.NoPo);
+
+        result.Rows.Select(r => r.Line.Item).Should().Equal("ITEM1", "ITEM2");
+        result.Total.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task ACard_IsPagedInMemory_WithTheTotalOfAllPages()
+    {
+        Load(Enumerable.Range(1, 5).Select(i => NoPo($"ITEM{i}", "BUYER1")).ToArray());
+
+        var second = await Service().GetRowsAsync(Manager, Query(q => q with { Page = 2, PageSize = 2 }), null, card: Card.NoPo);
+
+        second.Rows.Select(r => r.Line.Item).Should().Equal("ITEM3", "ITEM4");
+        second.Total.Should().Be(5);
+    }
+
+    [Fact]
+    public async Task ACard_AndAnOkNgFilter_BothApply()
+    {
+        Load(NoPo("ITEM1", "BUYER1"), NoPo("ITEM2", "BUYER1"));
+        Categorise("ITEM2", "Received");   // OK without an ETA
+
+        var ok = await Service().GetRowsAsync(Manager, Query(), OkNg.Ok, card: Card.NoPo);
+
+        ok.Rows.Select(r => r.Line.Item).Should().Equal("ITEM2");
+    }
+
+    [Fact]
+    public async Task TheGoneCard_ListsGoneLines_EvenThoughTheyAreHiddenByDefault()
+    {
+        Load(Line("ITEM1", "BUYER1"), Line("ITEM2", "BUYER1"));
+        var tomorrow = Today.AddDays(1);
+        _store.ApplySnapshot(Division, "MSP-20261111.xlsx", tomorrow.ToDateTime(new TimeOnly(5, 50)), tomorrow,
+            [Line("ITEM1", "BUYER1")], Now.AddDays(1), Now.AddDays(1).AddMinutes(1));
+
+        var gone = await Service().GetRowsAsync(Manager, Query(), null, card: Card.Gone);
+        var normal = await Service().GetRowsAsync(Manager, Query(), null);
+
+        gone.Rows.Select(r => r.Line.Item).Should().Equal("ITEM2");
+        normal.Rows.Select(r => r.Line.Item).Should().Equal("ITEM1");
+    }
+
+    [Fact]
+    public async Task ACardNeedingMovex_WhenMovexIsDown_ListsNothingAndSaysSo()
+    {
+        Load(Line("ITEM1", "BUYER1", "5308890.1.1"));
+        _movex.Fail = new TimeoutException("MOVEX did not answer.");
+
+        var result = await Service().GetRowsAsync(Manager, Query(), null, card: Card.AwaitingConfirmation);
+
+        result.Rows.Should().BeEmpty();
+        result.LiveAvailable.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ACardNotNeedingMovex_StillListsItsLines_WhenMovexIsDown()
+    {
+        Load(Line("ITEM1", "BUYER1", "5308890.1.1", l => l with { BuyStatus = Cards.NoPoBuyStatus }));
+        _movex.Fail = new TimeoutException("MOVEX did not answer.");
+
+        var result = await Service().GetRowsAsync(Manager, Query(), null, card: Card.NoPo);
+
+        // Which lines are in the card does not depend on MOVEX, so they are listed; their live fields are not known.
+        result.Rows.Select(r => r.Line.Item).Should().Equal("ITEM1");
+        result.Rows.Single().Live.Should().Be(LiveData.Unavailable);
+        result.LiveAvailable.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ACard_StaysWithinWhatTheCallerMaySee()
+    {
+        Load(NoPo("ITEM1", "BUYER1"), NoPo("ITEM2", "BUYER2"));
+
+        var result = await Service().GetRowsAsync(BuyerOf("BUYER1"), Query(), null, card: Card.NoPo);
+
+        result.Rows.Select(r => r.Line.Item).Should().Equal("ITEM1");
+    }
+
     [Fact]
     public async Task LinesWithNoUsablePoLine_AreNotLookedUp_AndMovexIsNotCalledAtAll()
     {

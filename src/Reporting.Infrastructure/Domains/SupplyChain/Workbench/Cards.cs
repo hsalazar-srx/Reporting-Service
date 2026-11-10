@@ -51,6 +51,9 @@ public static class Cards
 
     private const string StampFormat = "yyyy-MM-ddTHH:mm:ss";
 
+    /// <summary>Whether the card can only be worked out with MOVEX's answer (the PO status or the ETA).</summary>
+    public static bool NeedsLive(Card card) => card is Card.Ng or Card.AwaitingConfirmation;
+
     public static bool Matches(Card card, WorkbenchRow row, CardContext context)
     {
         if (!Enum.IsDefined(card)) throw new ArgumentOutOfRangeException(nameof(card), card, "Unknown card.");

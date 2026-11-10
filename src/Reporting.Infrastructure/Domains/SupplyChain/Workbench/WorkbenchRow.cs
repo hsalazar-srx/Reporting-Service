@@ -41,3 +41,6 @@ public sealed record WorkbenchRow(
 /// because the filter cannot be applied.
 /// </param>
 public sealed record RowsResult(IReadOnlyList<WorkbenchRow> Rows, int Total, bool LiveAvailable);
+
+/// <summary>Every line a caller may see, joined with MOVEX. LiveAvailable is false when MOVEX could not be read.</summary>
+public sealed record LoadedRows(IReadOnlyList<WorkbenchRow> Rows, bool LiveAvailable);

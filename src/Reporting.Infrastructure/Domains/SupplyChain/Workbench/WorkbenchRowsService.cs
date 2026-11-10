@@ -11,43 +11,72 @@ namespace Reporting.Infrastructure.Domains.SupplyChain.Workbench;
 /// query are replaced, so a caller cannot widen their own view.
 ///
 /// Two paths, because MOVEX data cannot be filtered in SQLite:
-///  - no OK/NG filter: one page is read, and MOVEX is asked only about that page's PO lines;
-///  - an OK/NG filter: every matching line is read and looked up (one cached read; see
+///  - no OK/NG filter and no card: one page is read, and MOVEX is asked only about that page's PO lines;
+///  - an OK/NG filter or a card: every matching line is read and looked up (one cached read; see
 ///    <see cref="CachedLivePoLineSource"/>), then filtered and paged in memory.
 ///
 /// A refresh (the Refresh button) skips the short memory for the lines being looked at and reads MOVEX again.
 ///
 /// If MOVEX cannot be read the stored rows still come back with <see cref="LiveData.Unavailable"/>; the
-/// OK/NG filter, which needs the ETA, then returns nothing and says so.
+/// OK/NG filter and the cards that need MOVEX (NG, Awaiting confirmation) then return nothing and say so.
 /// </summary>
 public sealed class WorkbenchRowsService(
     WorkbenchStore store,
     ILivePoLineSource live,
     IOkNgPolicy policy,
     string? company,
-    ILogger<WorkbenchRowsService> logger)
+    ILogger<WorkbenchRowsService> logger,
+    TimeProvider? time = null)
 {
+    private readonly TimeProvider _time = time ?? TimeProvider.System;
+
+    /// <param name="card">Only the lines of this card (see <see cref="Cards"/>); like an OK/NG filter, it reads every line first.</param>
     public async Task<RowsResult> GetRowsAsync(
-        SupplyChainCaller caller, LineQuery query, OkNg? okNgFilter, bool refresh = false,
+        SupplyChainCaller caller, LineQuery query, OkNg? okNgFilter, bool refresh = false, Card? card = null,
         CancellationToken cancellationToken = default)
     {
-        var scoped = query with { OwnerCodes = OwnerCodesFor(caller) };
-
-        if (okNgFilter is null)
+        if (okNgFilter is null && card is null)
         {
+            var scoped = query with { OwnerCodes = OwnerCodesFor(caller) };
             var page = store.QueryLines(scoped);
             var (found, available) = await LookUpAsync(page.Lines, refresh, cancellationToken).ConfigureAwait(false);
             return new RowsResult(page.Lines.Select(l => Join(l, found, available)).ToList(), page.Total, available);
         }
 
-        var all = store.QueryAllLines(scoped);
-        var (foundAll, availableAll) = await LookUpAsync(all.Lines, refresh, cancellationToken).ConfigureAwait(false);
-        if (!availableAll) return new RowsResult([], 0, LiveAvailable: false);
+        // The Gone card is the one place gone lines are wanted whatever the caller asked for.
+        var all = await LoadAllAsync(caller, card == Card.Gone ? query with { IncludeGone = true } : query, refresh,
+            cancellationToken).ConfigureAwait(false);
 
-        var matching = all.Lines.Select(l => Join(l, foundAll, availableAll)).Where(r => r.OkNg == okNgFilter).ToList();
-        var rows = matching.Skip((scoped.EffectivePage - 1) * scoped.EffectivePageSize).Take(scoped.EffectivePageSize).ToList();
-        return new RowsResult(rows, matching.Count, LiveAvailable: true);
+        // A filter that needs MOVEX's answer cannot be applied without it, and is not guessed.
+        var needsLive = okNgFilter is not null || (card is { } chosen && Cards.NeedsLive(chosen));
+        if (needsLive && !all.LiveAvailable) return new RowsResult([], 0, LiveAvailable: false);
+
+        var context = NewCardContext();
+        var matching = all.Rows
+            .Where(r => card is null || Cards.Matches(card.Value, r, context))
+            .Where(r => okNgFilter is null || r.OkNg == okNgFilter)
+            .ToList();
+        var effective = query with { OwnerCodes = null };
+        var rows = matching.Skip((effective.EffectivePage - 1) * effective.EffectivePageSize).Take(effective.EffectivePageSize).ToList();
+        return new RowsResult(rows, matching.Count, all.LiveAvailable);
     }
+
+    /// <summary>
+    /// Every line the caller may see for the query, joined with MOVEX (one cached read). The query's owner codes
+    /// are replaced by the caller's role, so a caller cannot widen their own view.
+    /// </summary>
+    public async Task<LoadedRows> LoadAllAsync(
+        SupplyChainCaller caller, LineQuery query, bool refresh, CancellationToken cancellationToken = default)
+    {
+        var scoped = query with { OwnerCodes = OwnerCodesFor(caller) };
+        var all = store.QueryAllLines(scoped);
+        var (found, available) = await LookUpAsync(all.Lines, refresh, cancellationToken).ConfigureAwait(false);
+        return new LoadedRows(all.Lines.Select(l => Join(l, found, available)).ToList(), available);
+    }
+
+    /// <summary>Today (the server's local date, as the sync uses) and now, for the cards that depend on the date.</summary>
+    public CardContext NewCardContext() =>
+        new(DateOnly.FromDateTime(_time.GetLocalNow().DateTime), _time.GetUtcNow().UtcDateTime, policy);
 
     /// <summary>Null = every line. A buyer is limited to their codes, so one with none sees nothing.</summary>
     private static IReadOnlyCollection<string>? OwnerCodesFor(SupplyChainCaller caller) =>

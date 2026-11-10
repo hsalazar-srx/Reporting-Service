@@ -67,7 +67,7 @@ public sealed class WorkbenchEntriesController(
             Search: Blank(request.Search), IncludeGone: request.IncludeGone, Sort: sort,
             Descending: request.Descending, Page: request.Page, PageSize: request.PageSize);
 
-        var result = await rows.GetRowsAsync(who, query, okNg, request.Refresh, cancellationToken).ConfigureAwait(false);
+        var result = await rows.GetRowsAsync(who, query, okNg, request.Refresh, cancellationToken: cancellationToken).ConfigureAwait(false);
 
         return Ok(new RowsResponse(result.Rows.Select(ToDto).ToList(), result.Total, query.EffectivePage,
             query.EffectivePageSize, result.LiveAvailable, HttpContext.TraceIdentifier));
