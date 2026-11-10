@@ -1,9 +1,10 @@
 using Reporting.Infrastructure.Domains.SupplyChain.Workbench;
+using Reporting.Infrastructure.Pipeline;
 
 namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
-/// Startup wiring for the Supply Chain Workbench entry API (PATCH entry, GET categories).
+/// Startup wiring for the Supply Chain Workbench API (PATCH entry, GET categories, GET rows).
 /// Active only when <c>WorkbenchSync:DatabasePath</c> is set: without it nothing is registered and the
 /// endpoints answer 503 WORKBENCH_NOT_CONFIGURED. The daily sync has its own switch
 /// (<c>WorkbenchSync:Enabled</c>); the entry API does not depend on it.
@@ -26,7 +27,40 @@ public static class WorkbenchEntriesSetup
         services.AddSingleton(rules);
         services.AddSingleton(store);
         services.AddSingleton(new LineEntryService(store, rules));
+        AddRows(services, configuration, store, rules);
         return services;
+    }
+
+    /// <summary>
+    /// The rows list: stored lines joined with what MOVEX says now. The MOVEX read goes through a short cache
+    /// shared by everyone. Without a DB2 connection the read answers "not configured" and the rows come back
+    /// marked unavailable; bad schemas or live-read settings are refused at startup.
+    /// </summary>
+    private static void AddRows(
+        IServiceCollection services, IConfiguration configuration, WorkbenchStore store, SupplyChainRules rules)
+    {
+        var live = (configuration.GetSection(WorkbenchLiveReadOptions.SectionName).Get<WorkbenchLiveReadOptions>()
+                    ?? new WorkbenchLiveReadOptions()).Validated();
+        var connectionString = configuration["DataSources:Db2:ConnectionString"];
+        var schemas = configuration.GetSection("DataSources:Db2:CompanySchemas").Get<Dictionary<string, string>>() ?? [];
+        var company = configuration[$"{WorkbenchSyncOptions.SectionName}:Company"] ?? "100";
+
+        // Built here so a bad schema fails at startup, not on the first request.
+        var companySchemas = string.IsNullOrWhiteSpace(connectionString) || schemas.Count == 0
+            ? null
+            : new CompanySchemas(schemas, configuration["DataSources:Db2:DefaultCompany"] ?? company);
+
+        services.AddSingleton(live);
+        services.AddSingleton<ILivePoLineSource>(sp =>
+        {
+            ILivePoLineSource inner = companySchemas is null
+                ? new UnconfiguredLivePoLineSource()
+                : new LivePoLineSource(connectionString!, companySchemas, live.CommandTimeoutSeconds,
+                    sp.GetRequiredService<ILogger<LivePoLineSource>>());
+            return new CachedLivePoLineSource(inner, TimeSpan.FromSeconds(live.CacheSeconds));
+        });
+        services.AddSingleton(sp => new WorkbenchRowsService(store, sp.GetRequiredService<ILivePoLineSource>(),
+            new OkNgPolicy(rules), company, sp.GetRequiredService<ILogger<WorkbenchRowsService>>()));
     }
 
     /// <summary>

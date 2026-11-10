@@ -97,6 +97,82 @@ public sealed class WorkbenchEntriesSetupTests : IDisposable
         rules.ManagerOnlyBuyerCodes.Should().Equal("PRGMGRD01");
     }
 
+    // ---- the rows endpoint's live MOVEX read ------------------------------------------------
+
+    private Dictionary<string, string?> WithMovex()
+    {
+        var settings = Configured();
+        settings["DataSources:Db2:ConnectionString"] = "DSN=none";
+        settings["DataSources:Db2:CompanySchemas:100"] = "MVXCDTA";
+        settings["DataSources:Db2:DefaultCompany"] = "100";
+        return settings;
+    }
+
+    [Fact]
+    public void WithADatabasePath_TheRowsServiceIsRegistered_ReadingMovexThroughTheCache()
+    {
+        using var services = Build(WithMovex());
+
+        services.GetRequiredService<WorkbenchRowsService>().Should().NotBeNull();
+        services.GetRequiredService<ILivePoLineSource>().Should().BeOfType<CachedLivePoLineSource>();
+        services.GetRequiredService<ILivePoLineSource>().Should().BeSameAs(services.GetRequiredService<ILivePoLineSource>());
+    }
+
+    [Fact]
+    public async Task TheRowsEndpoint_IsServed_NotAnswered503()
+    {
+        using var services = Build(WithMovex());
+        services.InitialiseWorkbenchEntries();
+        var controller = CreateController(services);
+        controller.Request.Headers[SupplyChainCaller.UserHeader] = @"SRXGLOBAL\amanager";
+        controller.Request.Headers[SupplyChainCaller.RoleHeader] = "manager";
+
+        var result = await controller.Rows(new RowsRequest { Division = "D" });
+
+        result.Should().BeAssignableTo<ObjectResult>().Which.StatusCode.Should().Be(200);
+    }
+
+    [Fact]
+    public void LiveReadSettings_HaveDefaults_AndAreBoundFromConfiguration()
+    {
+        using var defaults = Build(WithMovex());
+        defaults.GetRequiredService<WorkbenchLiveReadOptions>().Should()
+            .BeEquivalentTo(new WorkbenchLiveReadOptions { CacheSeconds = 60, CommandTimeoutSeconds = 30 });
+
+        var settings = WithMovex();
+        settings["WorkbenchLiveRead:CacheSeconds"] = "20";
+        settings["WorkbenchLiveRead:CommandTimeoutSeconds"] = "15";
+        using var configured = Build(settings);
+        var options = configured.GetRequiredService<WorkbenchLiveReadOptions>();
+        (options.CacheSeconds, options.CommandTimeoutSeconds).Should().Be((20, 15));
+    }
+
+    [Theory]
+    [InlineData("WorkbenchLiveRead:CacheSeconds", "-1")]
+    [InlineData("WorkbenchLiveRead:CommandTimeoutSeconds", "0")]   // 0 would mean "wait forever"
+    public void LiveReadSettingsOutOfRange_AreRefusedAtStartup(string key, string value)
+    {
+        var settings = WithMovex();
+        settings[key] = value;
+
+        var act = () => Build(settings);
+
+        act.Should().Throw<InvalidOperationException>().WithMessage($"*{key.Split(':')[1]}*");
+    }
+
+    [Fact]
+    public async Task WithoutADb2Connection_TheRowsStillWork_AndMovexIsReportedUnavailable()
+    {
+        using var services = Build(Configured());   // no DataSources:Db2 at all
+        services.InitialiseWorkbenchEntries();
+
+        var act = async () => await services.GetRequiredService<ILivePoLineSource>()
+            .GetAsync("100", [new PoLineRef("5308890", 1, 1)]);
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*DataSources:Db2*");
+        services.GetRequiredService<WorkbenchRowsService>().Should().NotBeNull();
+    }
+
     [Fact]
     public void ADatabasePathWithoutRules_IsRefusedAtStartup()
     {
