@@ -308,6 +308,30 @@ public sealed class WorkbenchLineQueryTests : IDisposable
         page.Total.Should().Be(1);
     }
 
+    [Fact]
+    public void QueryAll_ReturnsEveryMatchingLine_PastTheOnePageCap_InSortOrder()
+    {
+        Load(Enumerable.Range(1, LineQuery.MaxPageSize + 20).Select(i => Line("9118010", $"ITEM{i:D3}", "BUYER1")).ToArray());
+
+        var all = _store.QueryAllLines(Everything(q => q with { Sort = LineSort.Item, Descending = true, Page = 2, PageSize = 3 }));
+
+        all.Lines.Should().HaveCount(LineQuery.MaxPageSize + 20);
+        all.Total.Should().Be(LineQuery.MaxPageSize + 20);
+        Items(all).Should().BeInDescendingOrder();
+    }
+
+    [Fact]
+    public void QueryAll_KeepsTheRoleScopeAndFilters()
+    {
+        Load(
+            Line("9118010", "ITEM1", "BUYER1", l => l with { Type = "Buy" }),
+            Line("9118010", "ITEM2", "BUYER1", l => l with { Type = "Make" }),
+            Line("9118010", "ITEM3", "BUYER2", l => l with { Type = "Buy" }));
+
+        Items(_store.QueryAllLines(new LineQuery(Division, OwnerCodes: ["BUYER1"], Type: "Buy"))).Should().Equal("ITEM1");
+        _store.QueryAllLines(new LineQuery(Division, OwnerCodes: [])).Lines.Should().BeEmpty();
+    }
+
     [Theory]
     [InlineData(0, 0, 1, LineQuery.DefaultPageSize)]
     [InlineData(-3, -1, 1, LineQuery.DefaultPageSize)]

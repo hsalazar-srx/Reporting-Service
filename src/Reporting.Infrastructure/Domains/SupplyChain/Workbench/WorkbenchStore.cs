@@ -194,7 +194,16 @@ public sealed class WorkbenchStore(string databasePath, int busyTimeoutSeconds =
     /// One page of stored lines with their entries, for the Workbench list. Month-order header rows are never
     /// returned. Every filter value is a bound parameter and the sort is chosen from <see cref="LineSort"/>.
     /// </summary>
-    public LinePage QueryLines(LineQuery query)
+    public LinePage QueryLines(LineQuery query) => ReadLines(query, paged: true);
+
+    /// <summary>
+    /// Every line matching the query's scope and filters, in its sort order, ignoring its page. For the views
+    /// that depend on live MOVEX data (OK/NG), which can only be filtered once the whole set is known.
+    /// A Division holds about 10,000 open lines, so this is bounded.
+    /// </summary>
+    public LinePage QueryAllLines(LineQuery query) => ReadLines(query, paged: false);
+
+    private LinePage ReadLines(LineQuery query, bool paged)
     {
         var parameters = new DynamicParameters();
         parameters.Add("division", query.Division);
@@ -242,8 +251,9 @@ public sealed class WorkbenchStore(string databasePath, int busyTimeoutSeconds =
 
         // Ties are broken by the key, so a row can neither repeat nor vanish between two pages.
         var order = $"{SortColumn(query.Sort)} {(query.Descending ? "DESC" : "ASC")}, l.LineKey ASC";
-        parameters.Add("size", query.EffectivePageSize);
-        parameters.Add("offset", (query.EffectivePage - 1) * query.EffectivePageSize);
+        // SQLite reads a negative LIMIT as "no limit".
+        parameters.Add("size", paged ? query.EffectivePageSize : -1);
+        parameters.Add("offset", paged ? (query.EffectivePage - 1) * query.EffectivePageSize : 0);
 
         using var connection = Open();
         var total = connection.ExecuteScalar<int>($"SELECT COUNT(*) {from} WHERE {filter};", parameters);
