@@ -83,6 +83,24 @@ public sealed class OkNgPolicyTests
         policy.EtaFor("35", 20261110).Should().NotBeNull();
     }
 
+    [Theory]
+    [InlineData("20", true)]
+    [InlineData(" 20 ", true)]
+    [InlineData("35", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void AwaitingConfirmation_IsAPoLineAtAStatusThatHasNoEta(string? status, bool expected) =>
+        Policy.IsAwaitingConfirmation(status).Should().Be(expected);
+
+    [Fact]
+    public void AwaitingConfirmation_FollowsTheSameConfiguredStatusesAsTheEta()
+    {
+        var policy = new OkNgPolicy(new SupplyChainRules { OkCategory = "Received", NoEtaStatuses = ["20", "30"] });
+
+        policy.IsAwaitingConfirmation("30").Should().BeTrue();
+        policy.IsAwaitingConfirmation("35").Should().BeFalse();
+    }
+
     [Fact]
     public void ConfirmedDateZero_HasNoEta() =>
         Policy.EtaFor("35", 0).Should().BeNull();

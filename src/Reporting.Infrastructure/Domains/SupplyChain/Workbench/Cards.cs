@@ -1,0 +1,84 @@
+using System.Globalization;
+
+namespace Reporting.Infrastructure.Domains.SupplyChain.Workbench;
+
+/// <summary>
+/// The Workbench's stat cards. Each is a one-click filter on the list and a count on the Dashboard.
+/// MRP actions and PPW planned buys join when those rows exist (PRs C and D).
+/// </summary>
+public enum Card
+{
+    /// <summary>MSP lines that have no purchase order yet.</summary>
+    NoPo,
+
+    /// <summary>No-PO lines whose order-by day (MO start minus lead time) has passed.</summary>
+    OverdueToOrder,
+
+    /// <summary>Lines whose OK/NG is NG: no ETA, or an ETA after the MO starts.</summary>
+    Ng,
+
+    /// <summary>A PO exists but the supplier has not confirmed a date (PO status 20).</summary>
+    AwaitingConfirmation,
+
+    /// <summary>No change to the line's entry in more than a week.</summary>
+    NotUpdated,
+
+    /// <summary>Lines that have dropped out of the MSP output. Kept for reference.</summary>
+    Gone,
+}
+
+/// <summary>What the cards need besides the row: today's date, the time now (UTC) and the OK/NG policy.</summary>
+public sealed record CardContext(DateOnly Today, DateTime NowUtc, IOkNgPolicy Policy);
+
+/// <summary>
+/// One definition per card, used both to count it and to list its lines, so the number on a card is always the
+/// number of lines the card shows.
+///
+/// Every card but <see cref="Card.Gone"/> looks at open lines only; a gone line is in "Gone from MSP" and nowhere else.
+///
+/// Source of the definitions: the Supply Chain mockup v4 (a design, not a verified legacy behaviour), with the MSP
+/// Buy Status text taken from that mockup and the MSP reader's test sample. Unverified assumptions to check
+/// against a current D100 file and with Ruwani and Kar Mei:
+///  - MSP writes "No purchase order" in Buy Status for a line with no PO (<see cref="NoPoBuyStatus"/>);
+///  - "overdue to order" means MO start minus MSP's lead time (days) is before today.
+/// </summary>
+public static class Cards
+{
+    public const string NoPoBuyStatus = "No purchase order";
+
+    /// <summary>A line with no entry change in more than this many days is "not updated".</summary>
+    public const int NotUpdatedAfterDays = 7;
+
+    private const string StampFormat = "yyyy-MM-ddTHH:mm:ss";
+
+    public static bool Matches(Card card, WorkbenchRow row, CardContext context)
+    {
+        if (!Enum.IsDefined(card)) throw new ArgumentOutOfRangeException(nameof(card), card, "Unknown card.");
+
+        var line = row.Line;
+        if (card == Card.Gone) return line.ClosedDate is not null;
+        if (line.ClosedDate is not null) return false;
+
+        return card switch
+        {
+            Card.NoPo => IsNoPo(line),
+            Card.OverdueToOrder => IsNoPo(line) && IsPastOrderBy(line, context.Today),
+            Card.Ng => row.OkNg == OkNg.Ng,
+            Card.AwaitingConfirmation => row.Live == LiveData.Found && context.Policy.IsAwaitingConfirmation(row.PoStatus),
+            Card.NotUpdated => IsNotUpdated(line.Entry.UpdatedUtc, context.NowUtc),
+            _ => throw new ArgumentOutOfRangeException(nameof(card), card, "Unknown card."),
+        };
+    }
+
+    private static bool IsNoPo(WorkbenchLine line) =>
+        string.Equals(line.BuyStatus?.Trim(), NoPoBuyStatus, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Without an MO start or a lead time there is no order-by day, so the line is not called overdue.</summary>
+    private static bool IsPastOrderBy(WorkbenchLine line, DateOnly today) =>
+        line.MoStartDate is { } start && line.LeadTimeDays is { } lead && start.AddDays(-lead) < today;
+
+    private static bool IsNotUpdated(string? updatedUtc, DateTime nowUtc) =>
+        !DateTime.TryParseExact(updatedUtc, StampFormat, CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var updated) ||
+        nowUtc - updated > TimeSpan.FromDays(NotUpdatedAfterDays);
+}

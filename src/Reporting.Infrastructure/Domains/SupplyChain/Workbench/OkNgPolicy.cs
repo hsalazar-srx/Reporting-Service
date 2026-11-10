@@ -18,6 +18,12 @@ public interface IOkNgPolicy
     DateOnly? EtaFor(string? poLineStatus, int confirmedDate);
 
     OkNg Evaluate(string? category, DateOnly? eta, DateOnly? moStart);
+
+    /// <summary>
+    /// Whether a PO line is at a status where the supplier has not yet confirmed a date: the statuses that carry no
+    /// ETA (20). The same list as <see cref="EtaFor"/>, so "no ETA yet" and "awaiting confirmation" cannot drift.
+    /// </summary>
+    bool IsAwaitingConfirmation(string? poLineStatus);
 }
 
 /// <summary>
@@ -42,10 +48,13 @@ public sealed class OkNgPolicy(SupplyChainRules rules) : IOkNgPolicy
     private readonly HashSet<string> _noEtaStatuses =
         rules.NoEtaStatuses.Select(s => s.Trim()).ToHashSet(StringComparer.Ordinal);
 
+    public bool IsAwaitingConfirmation(string? poLineStatus) =>
+        !string.IsNullOrWhiteSpace(poLineStatus) && _noEtaStatuses.Contains(poLineStatus.Trim());
+
     public DateOnly? EtaFor(string? poLineStatus, int confirmedDate)
     {
         if (string.IsNullOrWhiteSpace(poLineStatus)) return null;
-        if (_noEtaStatuses.Contains(poLineStatus.Trim())) return null;
+        if (IsAwaitingConfirmation(poLineStatus)) return null;
         if (confirmedDate <= 0) return null;
 
         return DateOnly.TryParseExact(
