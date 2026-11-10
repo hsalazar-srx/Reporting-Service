@@ -12,8 +12,10 @@ namespace Reporting.Infrastructure.Domains.SupplyChain.Workbench;
 /// </summary>
 public readonly partial record struct PoLineRef(string Po, int Line, int Sub)
 {
-    // MPLINE.IBPUNO is CHAR(7); IBPNLI and IBPNLS are DECIMAL(3).
-    [GeneratedRegex("^[0-9]{1,7}$")]
+    // MPLINE.IBPUNO is CHAR(7); IBPNLI and IBPNLS are DECIMAL(3). A PO is capitals and digits: most are 7 digits,
+    // but open lines also carry letter-prefixed POs (B, D, H, J, K, P, T; MPLINE, 2026-11-10). Lower case is not
+    // MOVEX's form and is refused rather than changed.
+    [GeneratedRegex("^[A-Z0-9]{1,7}$")]
     private static partial Regex PoPattern();
 
     [GeneratedRegex("^[0-9]{1,3}$")]
