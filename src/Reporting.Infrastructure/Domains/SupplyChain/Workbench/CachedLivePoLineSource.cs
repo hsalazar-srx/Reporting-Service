@@ -31,8 +31,14 @@ public sealed class CachedLivePoLineSource : ILivePoLineSource
     /// <summary>Lines currently remembered, including ones MOVEX did not hold. For tests and diagnostics.</summary>
     public int CachedCount => _entries.Count;
 
+    /// <param name="refresh">
+    /// Skips what is remembered for the requested lines and reads MOVEX again, then remembers the new answer, so a
+    /// person who asks for the latest also freshens the next person's view. Other lines are untouched. If MOVEX
+    /// cannot be read the call throws and what was remembered stays.
+    /// </param>
     public async Task<IReadOnlyDictionary<PoLineRef, LivePoLine>> GetAsync(
-        string? company, IReadOnlyCollection<PoLineRef> requested, CancellationToken cancellationToken = default)
+        string? company, IReadOnlyCollection<PoLineRef> requested, bool refresh = false,
+        CancellationToken cancellationToken = default)
     {
         var found = new Dictionary<PoLineRef, LivePoLine>();
         if (requested.Count == 0) return found;
@@ -43,7 +49,7 @@ public sealed class CachedLivePoLineSource : ILivePoLineSource
 
         foreach (var reference in requested.Distinct())
         {
-            if (_entries.TryGetValue((companyKey, reference), out var kept) && now - kept.FetchedUtc < _window)
+            if (!refresh && _entries.TryGetValue((companyKey, reference), out var kept) && now - kept.FetchedUtc < _window)
             {
                 if (kept.Line is not null) found[reference] = kept.Line;
             }
@@ -56,7 +62,7 @@ public sealed class CachedLivePoLineSource : ILivePoLineSource
         if (missing.Count == 0) return found;
 
         // Throws if MOVEX cannot be reached; nothing has been stored yet, so nothing wrong is remembered.
-        var fetched = await _inner.GetAsync(company, missing, cancellationToken).ConfigureAwait(false);
+        var fetched = await _inner.GetAsync(company, missing, refresh, cancellationToken).ConfigureAwait(false);
 
         if (_window > TimeSpan.Zero)
         {

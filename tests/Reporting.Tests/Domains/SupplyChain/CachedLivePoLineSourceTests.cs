@@ -28,7 +28,8 @@ public sealed class CachedLivePoLineSourceTests
         public bool Fail { get; set; }
 
         public Task<IReadOnlyDictionary<PoLineRef, LivePoLine>> GetAsync(
-            string? company, IReadOnlyCollection<PoLineRef> requested, CancellationToken cancellationToken = default)
+            string? company, IReadOnlyCollection<PoLineRef> requested, bool refresh = false,
+            CancellationToken cancellationToken = default)
         {
             Calls.Add((company, requested.ToArray()));
             if (Fail) throw new TimeoutException("MOVEX did not answer.");
@@ -71,6 +72,89 @@ public sealed class CachedLivePoLineSourceTests
 
         _movex.Calls.Should().HaveCount(2);
         later[A].ConfirmedDate.Should().Be(20261201);
+    }
+
+    // ---- refresh: a person asking for the latest, not what was remembered ----------------------
+
+    [Fact]
+    public async Task Refresh_ReadsMovexEvenWithinTheWindow_AndSeesTheNewValue()
+    {
+        var cache = Cache();
+        await cache.GetAsync("100", [A]);
+
+        _movex.Data[A] = Row(A, confirmed: 20261201);   // the supplier re-confirmed a moment ago
+        _now = _now.AddSeconds(5);
+        var fresh = await cache.GetAsync("100", [A], refresh: true);
+
+        _movex.Calls.Should().HaveCount(2);
+        fresh[A].ConfirmedDate.Should().Be(20261201);
+    }
+
+    [Fact]
+    public async Task Refresh_UpdatesWhatIsRemembered_SoTheNextPlainReadSeesItWithoutMovex()
+    {
+        var cache = Cache();
+        await cache.GetAsync("100", [A]);
+        _movex.Data[A] = Row(A, confirmed: 20261201);
+        await cache.GetAsync("100", [A], refresh: true);
+
+        var next = await cache.GetAsync("100", [A]);
+
+        _movex.Calls.Should().HaveCount(2);
+        next[A].ConfirmedDate.Should().Be(20261201);
+    }
+
+    [Fact]
+    public async Task Refresh_AsksOnlyForTheRequestedLines()
+    {
+        var cache = Cache();
+        await cache.GetAsync("100", [A, B]);
+
+        await cache.GetAsync("100", [A], refresh: true);
+
+        _movex.Calls.Last().Asked.Should().Equal(A);
+    }
+
+    [Fact]
+    public async Task Refresh_ALineMovexNoLongerHolds_IsGoneFromTheAnswer()
+    {
+        var cache = Cache();
+        await cache.GetAsync("100", [A]);
+        _movex.Data.Remove(A);
+
+        var fresh = await cache.GetAsync("100", [A], refresh: true);
+        var next = await cache.GetAsync("100", [A]);
+
+        fresh.Should().BeEmpty();
+        next.Should().BeEmpty();
+        _movex.Calls.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task Refresh_WhenMovexFails_ThrowsAndKeepsWhatWasRemembered()
+    {
+        var cache = Cache();
+        await cache.GetAsync("100", [A]);
+        _movex.Fail = true;
+
+        var act = async () => await cache.GetAsync("100", [A], refresh: true);
+        await act.Should().ThrowAsync<TimeoutException>();
+
+        _movex.Fail = false;
+        var next = await cache.GetAsync("100", [A]);
+        next[A].ConfirmedDate.Should().Be(20261127);
+        _movex.Calls.Should().HaveCount(2);   // the first read and the failed refresh; the last read came from memory
+    }
+
+    [Fact]
+    public async Task Refresh_WithTheCacheOff_StillReadsMovex()
+    {
+        var cache = Cache(seconds: 0);
+
+        var fresh = await cache.GetAsync("100", [A], refresh: true);
+
+        fresh.Should().ContainKey(A);
+        cache.CachedCount.Should().Be(0);
     }
 
     [Fact]

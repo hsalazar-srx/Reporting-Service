@@ -38,13 +38,16 @@ public sealed class WorkbenchRowsServiceTests : IDisposable
     {
         public Dictionary<PoLineRef, LivePoLine> Data { get; } = new();
         public List<(string? Company, PoLineRef[] Asked)> Calls { get; } = [];
+        public List<bool> Refreshes { get; } = [];
         public Exception? Fail { get; set; }
 
         public Task<IReadOnlyDictionary<PoLineRef, LivePoLine>> GetAsync(
-            string? company, IReadOnlyCollection<PoLineRef> requested, CancellationToken cancellationToken = default)
+            string? company, IReadOnlyCollection<PoLineRef> requested, bool refresh = false,
+            CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
             Calls.Add((company, requested.ToArray()));
+            Refreshes.Add(refresh);
             if (Fail is not null) throw Fail;
 
             IReadOnlyDictionary<PoLineRef, LivePoLine> found = requested
@@ -128,6 +131,54 @@ public sealed class WorkbenchRowsServiceTests : IDisposable
         _movex.Calls.Should().HaveCount(1);
         _movex.Calls[0].Company.Should().Be("100");
         _movex.Calls[0].Asked.Select(r => r.ToString()).Should().BeEquivalentTo("5308801.1.0", "5308802.1.0");
+    }
+
+    // ---- refresh: the Refresh button asks for the latest MOVEX answer ------------------------
+
+    [Fact]
+    public async Task Rows_AreReadFromTheCache_UnlessARefreshIsAskedFor()
+    {
+        Load(Line("ITEM1", "BUYER1", "5308890.1.1"));
+        _movex.Holds("5308890.1.1");
+
+        await Service().GetRowsAsync(Manager, Query(), null);
+
+        _movex.Refreshes.Should().Equal(false);
+    }
+
+    [Fact]
+    public async Task ARefresh_IsPassedToMovexRead_ForTheListedLines()
+    {
+        Load(Line("ITEM1", "BUYER1", "5308890.1.1"));
+        _movex.Holds("5308890.1.1", confirmed: 20261207);
+
+        var result = await Service().GetRowsAsync(Manager, Query(), null, refresh: true);
+
+        _movex.Refreshes.Should().Equal(true);
+        RowFor(result, "ITEM1").Eta.Should().Be(new DateOnly(2026, 12, 7));
+    }
+
+    [Fact]
+    public async Task ARefresh_WithAnOkNgFilter_IsPassedOnToo()
+    {
+        Load(Line("ITEM1", "BUYER1", "5308890.1.1"));
+        _movex.Holds("5308890.1.1");
+
+        await Service().GetRowsAsync(Manager, Query(), OkNg.Ng, refresh: true);
+
+        _movex.Refreshes.Should().Equal(true);
+    }
+
+    [Fact]
+    public async Task ARefresh_WhenMovexCannotBeRead_StillDegradesToStoredRows()
+    {
+        Load(Line("ITEM1", "BUYER1", "5308890.1.1"));
+        _movex.Fail = new TimeoutException("MOVEX did not answer.");
+
+        var result = await Service().GetRowsAsync(Manager, Query(), null, refresh: true);
+
+        result.LiveAvailable.Should().BeFalse();
+        result.Rows.Should().ContainSingle().Which.Live.Should().Be(LiveData.Unavailable);
     }
 
     [Fact]
@@ -234,7 +285,7 @@ public sealed class WorkbenchRowsServiceTests : IDisposable
         using var cancelled = new CancellationTokenSource();
         await cancelled.CancelAsync();
 
-        var act = async () => await Service().GetRowsAsync(Manager, Query(), null, cancelled.Token);
+        var act = async () => await Service().GetRowsAsync(Manager, Query(), null, cancellationToken: cancelled.Token);
 
         await act.Should().ThrowAsync<OperationCanceledException>();
     }

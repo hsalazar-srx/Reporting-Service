@@ -15,6 +15,8 @@ namespace Reporting.Infrastructure.Domains.SupplyChain.Workbench;
 ///  - an OK/NG filter: every matching line is read and looked up (one cached read; see
 ///    <see cref="CachedLivePoLineSource"/>), then filtered and paged in memory.
 ///
+/// A refresh (the Refresh button) skips the short memory for the lines being looked at and reads MOVEX again.
+///
 /// If MOVEX cannot be read the stored rows still come back with <see cref="LiveData.Unavailable"/>; the
 /// OK/NG filter, which needs the ETA, then returns nothing and says so.
 /// </summary>
@@ -26,19 +28,20 @@ public sealed class WorkbenchRowsService(
     ILogger<WorkbenchRowsService> logger)
 {
     public async Task<RowsResult> GetRowsAsync(
-        SupplyChainCaller caller, LineQuery query, OkNg? okNgFilter, CancellationToken cancellationToken = default)
+        SupplyChainCaller caller, LineQuery query, OkNg? okNgFilter, bool refresh = false,
+        CancellationToken cancellationToken = default)
     {
         var scoped = query with { OwnerCodes = OwnerCodesFor(caller) };
 
         if (okNgFilter is null)
         {
             var page = store.QueryLines(scoped);
-            var (found, available) = await LookUpAsync(page.Lines, cancellationToken).ConfigureAwait(false);
+            var (found, available) = await LookUpAsync(page.Lines, refresh, cancellationToken).ConfigureAwait(false);
             return new RowsResult(page.Lines.Select(l => Join(l, found, available)).ToList(), page.Total, available);
         }
 
         var all = store.QueryAllLines(scoped);
-        var (foundAll, availableAll) = await LookUpAsync(all.Lines, cancellationToken).ConfigureAwait(false);
+        var (foundAll, availableAll) = await LookUpAsync(all.Lines, refresh, cancellationToken).ConfigureAwait(false);
         if (!availableAll) return new RowsResult([], 0, LiveAvailable: false);
 
         var matching = all.Lines.Select(l => Join(l, foundAll, availableAll)).Where(r => r.OkNg == okNgFilter).ToList();
@@ -51,7 +54,7 @@ public sealed class WorkbenchRowsService(
         SupplyChainPermissions.For(caller.Role).Sees == LineScope.All ? null : caller.BuyerCodes;
 
     private async Task<(IReadOnlyDictionary<PoLineRef, LivePoLine> Found, bool Available)> LookUpAsync(
-        IEnumerable<WorkbenchLine> lines, CancellationToken cancellationToken)
+        IEnumerable<WorkbenchLine> lines, bool refresh, CancellationToken cancellationToken)
     {
         var references = lines
             .Select(l => PoLineRef.TryParse(l.PoLine, out var reference) ? (PoLineRef?)reference : null)
@@ -61,7 +64,7 @@ public sealed class WorkbenchRowsService(
 
         try
         {
-            return (await live.GetAsync(company, references, cancellationToken).ConfigureAwait(false), true);
+            return (await live.GetAsync(company, references, refresh, cancellationToken).ConfigureAwait(false), true);
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {

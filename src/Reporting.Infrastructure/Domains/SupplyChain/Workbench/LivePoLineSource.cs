@@ -16,8 +16,13 @@ public interface ILivePoLineSource
     /// The requested lines MOVEX holds, keyed by PO.line.sub. A line MOVEX does not hold is left out.
     /// Throws if MOVEX cannot be reached; the caller decides how to degrade.
     /// </summary>
+    /// <param name="refresh">
+    /// True when a person asked for the latest: any remembered answer is skipped and MOVEX is read again. A source
+    /// that remembers nothing reads MOVEX every time and ignores it.
+    /// </param>
     Task<IReadOnlyDictionary<PoLineRef, LivePoLine>> GetAsync(
-        string? company, IReadOnlyCollection<PoLineRef> requested, CancellationToken cancellationToken = default);
+        string? company, IReadOnlyCollection<PoLineRef> requested, bool refresh = false,
+        CancellationToken cancellationToken = default);
 }
 
 /// <summary>SQL text and its positional parameters, in placeholder order.</summary>
@@ -77,7 +82,8 @@ public sealed class LivePoLineSource : ILivePoLineSource
     }
 
     public async Task<IReadOnlyDictionary<PoLineRef, LivePoLine>> GetAsync(
-        string? company, IReadOnlyCollection<PoLineRef> requested, CancellationToken cancellationToken = default)
+        string? company, IReadOnlyCollection<PoLineRef> requested, bool refresh = false,
+        CancellationToken cancellationToken = default)
     {
         if (requested.Count == 0) return new Dictionary<PoLineRef, LivePoLine>();
 
