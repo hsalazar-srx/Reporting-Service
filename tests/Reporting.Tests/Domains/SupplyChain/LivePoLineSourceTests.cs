@@ -33,6 +33,35 @@ public sealed class LivePoLineSourceTests
         query.Sql.Count(c => c == '?').Should().Be(query.Parameters.Count);
     }
 
+    // MOVEX stores a PO shorter than 7 characters right-justified in IBPUNO CHAR(7): " J11305", not "J11305 "
+    // (checked read-only on MPLINE, 2026-11-10). Matching only the trimmed text finds none of them.
+    [Fact]
+    public void BuildQuery_AShortPo_IsAskedForAsMOVEXStoresIt_AndAsGiven()
+    {
+        var query = LivePoLineSource.BuildQuery("MVXCDTA", 100, ["J11305"]);
+
+        query.Parameters.Should().BeEquivalentTo(new object[] { 100, " J11305", "J11305" });
+        query.Sql.Should().Contain("IBPUNO IN (?, ?)");
+        query.Sql.Count(c => c == '?').Should().Be(query.Parameters.Count);
+    }
+
+    [Fact]
+    public void BuildQuery_AFullLengthPo_IsAskedForOnce()
+    {
+        var query = LivePoLineSource.BuildQuery("MVXCDTA", 100, ["J123456", "5308787"]);
+
+        query.Parameters.Should().Equal(100, "J123456", "5308787");
+    }
+
+    [Fact]
+    public void BuildQuery_ShortAndFullPosTogether_AskForEachFormExactlyOnce()
+    {
+        var query = LivePoLineSource.BuildQuery("MVXCDTA", 100, ["123456", "5308787"]);
+
+        query.Parameters.Skip(1).Should().BeEquivalentTo(new object[] { " 123456", "123456", "5308787" });
+        query.Sql.Count(c => c == '?').Should().Be(query.Parameters.Count);
+    }
+
     [Fact]
     public void BuildQuery_NeverPutsValuesIntoTheSql()
     {

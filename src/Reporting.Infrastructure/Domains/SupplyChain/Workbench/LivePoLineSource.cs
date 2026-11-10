@@ -40,6 +40,9 @@ public sealed class LivePoLineSource : ILivePoLineSource
     /// <summary>POs per query. A page holds a few hundred rows at most; this bounds the IN list.</summary>
     public const int DefaultBatchSize = 500;
 
+    /// <summary>MPLINE.IBPUNO is CHAR(7).</summary>
+    private const int PoWidth = 7;
+
     private static readonly Regex SafeIdentifier = new("^[A-Za-z0-9_]+$", RegexOptions.Compiled);
 
     private readonly string _connectionString;
@@ -114,7 +117,11 @@ public sealed class LivePoLineSource : ILivePoLineSource
         return found;
     }
 
-    /// <summary>Every line of the given POs. Schema and company are validated; PO numbers are bound, not inlined.</summary>
+    /// <summary>
+    /// Every line of the given POs. Schema and company are validated; PO numbers are bound, not inlined.
+    /// MOVEX stores a PO shorter than 7 characters right-justified (" J11305"), so such a PO is asked for in that
+    /// form as well as as given.
+    /// </summary>
     public static LivePoLineQuery BuildQuery(string schema, int company, IReadOnlyCollection<string> pos)
     {
         if (!SafeIdentifier.IsMatch(schema))
@@ -122,7 +129,9 @@ public sealed class LivePoLineSource : ILivePoLineSource
         if (pos.Count == 0)
             throw new ArgumentException("At least one PO is needed.", nameof(pos));
 
-        var placeholders = string.Join(", ", Enumerable.Repeat("?", pos.Count));
+        var values = pos.SelectMany(po => po.Length < PoWidth ? new[] { po.PadLeft(PoWidth), po } : [po])
+            .Distinct(StringComparer.Ordinal).ToList();
+        var placeholders = string.Join(", ", Enumerable.Repeat("?", values.Count));
         var sql = $"""
             SELECT TRIM(IBPUNO) AS PO, IBPNLI AS LINE, IBPNLS AS SUBLINE,
                    TRIM(IBPUSL) AS STATUS_LOW, TRIM(IBPUST) AS STATUS_HIGH,
@@ -132,8 +141,8 @@ public sealed class LivePoLineSource : ILivePoLineSource
                AND IBPUNO IN ({placeholders})
             """;
 
-        var parameters = new List<object>(pos.Count + 1) { company };
-        parameters.AddRange(pos);
+        var parameters = new List<object>(values.Count + 1) { company };
+        parameters.AddRange(values);
         return new LivePoLineQuery(sql, parameters);
     }
 
