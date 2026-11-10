@@ -135,6 +135,35 @@ public sealed class MspOutputReaderTests
     }
 
     [Fact]
+    public void Read_OneItemCoveredBySeveralPoLines_AndOnePoLineServingTwoMos()
+    {
+        // Rows as the 10 Nov 2026 D100 file has them: Order is the padded PO number, Status the PO line status,
+        // and PO 5297454 line 1 sub-line 1 serves LFLI570001 in two MOs.
+        Dictionary<string, object?> Mo(string order) => new(MoHeader)
+            { ["Order"] = order, ["Item"] = "LFLI050034", ["MO Start Date"] = "23/06/2026" };
+        Dictionary<string, object?> Po(string po, string poLine, double qty) => new(PoComponent)
+            {
+                ["Item"] = "LFLI570001", ["Order"] = po + "   ", ["Status"] = "35", ["Req Qty"] = qty, ["PO Line"] = poLine,
+                ["Buy Status"] = "Late Order", ["Planned Date"] = "28/12/2026",
+            };
+
+        var file = MspOutputReader.Read(Workbook(LayoutAtoW,
+            Mo("9124026"), Po("5297454", "5297454.1.1", 384),
+            Mo("9121862"), Po("5297454", "5297454.1.1", 469), Po("5307240", "5307240.1.0", 83), Po("5297454", "5297454.1.2", 200),
+            new Dictionary<string, object?>(), new Dictionary<string, object?>()));   // MSP pads the sheet with empty rows
+
+        file.Lines.Where(l => !l.IsMoHeader).Select(l => (l.MoOrder, l.ReqQty, l.Occurrence, l.PoLine, l.Order))
+            .Should().BeEquivalentTo(new (string, decimal?, int, string?, string?)[]
+            {
+                ("9124026", 384m, 1, "5297454.1.1", "5297454"),
+                ("9121862", 83m, 1, "5307240.1.0", "5307240"),     // occurrences follow Req Qty, not row order
+                ("9121862", 200m, 2, "5297454.1.2", "5297454"),
+                ("9121862", 469m, 3, "5297454.1.1", "5297454"),
+            });
+        file.Lines.Select(l => l.Key).Should().OnlyHaveUniqueItems();
+    }
+
+    [Fact]
     public void Read_SameItemTwiceListedInEitherOrder_KeepsTheSameKeys()
     {
         // Buyer entries are keyed on the occurrence, so it follows Req Qty, not row order.
