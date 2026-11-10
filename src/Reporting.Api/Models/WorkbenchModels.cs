@@ -64,6 +64,12 @@ public sealed class RowsRequest
     /// <summary>Text found anywhere in the line (item, MO, supplier, customer and so on).</summary>
     public string? Search { get; set; }
 
+    /// <summary>
+    /// A stat card to show only that card's lines: noPo, overdueToOrder, ng, awaitingConfirmation, notUpdated or gone.
+    /// Needs every line to be read, like <c>okNg</c>. <c>gone</c> lists lines that have left the MSP output.
+    /// </summary>
+    public string? Card { get; set; }
+
     /// <summary><c>ok</c> or <c>ng</c>. Needs the live ETA of every matching line, so it is the slower path.</summary>
     public string? OkNg { get; set; }
 
@@ -118,3 +124,33 @@ public sealed record WorkbenchRowDto(
 /// </summary>
 public sealed record RowsResponse(
     IReadOnlyList<WorkbenchRowDto> Rows, int Total, int Page, int PageSize, bool LiveAvailable, string CorrelationId);
+
+/// <summary>Query string of GET api/v1/supplychain/workbench/summary.</summary>
+public sealed class SummaryRequest
+{
+    /// <summary>MSP division, e.g. D for Melbourne.</summary>
+    public string? Division { get; set; }
+
+    /// <summary>The Refresh button: read MOVEX again instead of using what was read in the last minute.</summary>
+    public bool Refresh { get; set; }
+}
+
+/// <summary>
+/// One buyer's row of the backlog table. Ng and AwaitingConfirmation are null when MOVEX could not be read:
+/// unknown, not zero.
+/// </summary>
+public sealed record BuyerBacklogDto(
+    string Buyer, int OpenLines, int NoPo, int OverdueToOrder, int? Ng, int? AwaitingConfirmation, int NotUpdated);
+
+/// <summary>
+/// The Dashboard's figures for what the caller may see. Cards is keyed by the names the rows endpoint accepts for
+/// <c>card</c> (noPo, overdueToOrder, ng, awaitingConfirmation, notUpdated, gone); a value is null when it needs
+/// MOVEX and MOVEX could not be read, in which case LiveAvailable is false. OpenLines counts lines still in the
+/// MSP output. Backlog is one row per buyer the caller sees, the worst first.
+/// </summary>
+public sealed record SummaryResponse(
+    int OpenLines,
+    IReadOnlyDictionary<string, int?> Cards,
+    IReadOnlyList<BuyerBacklogDto> Backlog,
+    bool LiveAvailable,
+    string CorrelationId);

@@ -18,7 +18,8 @@ namespace Reporting.Api.Controllers;
 [Route("api/v1/supplychain/workbench")]
 [Produces("application/json")]
 public sealed class WorkbenchEntriesController(
-    WorkbenchStore? store = null, LineEntryService? entries = null, WorkbenchRowsService? rows = null)
+    WorkbenchStore? store = null, LineEntryService? entries = null, WorkbenchRowsService? rows = null,
+    WorkbenchSummaryService? summary = null)
     : ControllerBase
 {
     /// <summary>Seconds a client is told to wait before saving again when the store is busy.</summary>
@@ -29,7 +30,7 @@ public sealed class WorkbenchEntriesController(
     /// their own lines; planners and managers see all (<see cref="SupplyChainPermissions"/>).
     /// </summary>
     /// <response code="200">The page. `liveAvailable` is false when MOVEX could not be read: the stored rows still come back.</response>
-    /// <response code="400">Identity headers missing, no division, or an `okNg` or `sort` that is not one of the allowed values.</response>
+    /// <response code="400">Identity headers missing, no division, or an `okNg`, `card` or `sort` that is not one of the allowed values.</response>
     /// <response code="503">The Workbench is not configured.</response>
     [HttpGet("rows")]
     [ProducesResponseType(typeof(RowsResponse), StatusCodes.Status200OK)]
@@ -56,10 +57,18 @@ public sealed class WorkbenchEntriesController(
             okNg = parsedOkNg;
         }
 
+        Card? card = null;
+        if (!string.IsNullOrWhiteSpace(request.Card))
+        {
+            if (!TryReadName<Card>(request.Card, out var parsedCard))
+                return Error(400, "PARAMETER_VALIDATION_FAILED", $"card must be one of: {NamesOf<Card>()}.");
+            card = parsedCard;
+        }
+
         var sort = LineSort.MoStartDate;
         if (!string.IsNullOrWhiteSpace(request.Sort) && !TryReadName(request.Sort, out sort))
             return Error(400, "PARAMETER_VALIDATION_FAILED",
-                $"sort must be one of: {string.Join(", ", Enum.GetNames<LineSort>().Select(ToCamel))}.");
+                $"sort must be one of: {NamesOf<LineSort>()}.");
 
         var who = caller!.WithBuyerCodes(store.BuyerCodesFor(caller.User));
         var query = new LineQuery(request.Division.Trim(), OwnerCodes: null,
@@ -67,7 +76,7 @@ public sealed class WorkbenchEntriesController(
             Search: Blank(request.Search), IncludeGone: request.IncludeGone, Sort: sort,
             Descending: request.Descending, Page: request.Page, PageSize: request.PageSize);
 
-        var result = await rows.GetRowsAsync(who, query, okNg, request.Refresh, cancellationToken: cancellationToken).ConfigureAwait(false);
+        var result = await rows.GetRowsAsync(who, query, okNg, request.Refresh, card, cancellationToken).ConfigureAwait(false);
 
         return Ok(new RowsResponse(result.Rows.Select(ToDto).ToList(), result.Total, query.EffectivePage,
             query.EffectivePageSize, result.LiveAvailable, HttpContext.TraceIdentifier));
@@ -131,6 +140,41 @@ public sealed class WorkbenchEntriesController(
         };
     }
 
+    /// <summary>
+    /// The Dashboard's figures: a count per card and a backlog per buyer, for what the caller may see. A card's
+    /// count is the number of lines the rows endpoint returns for that `card`.
+    /// </summary>
+    /// <response code="200">The figures. `liveAvailable` is false when MOVEX could not be read; the cards that need it are then null.</response>
+    /// <response code="400">Identity headers missing, or no division.</response>
+    /// <response code="503">The Workbench is not configured.</response>
+    [HttpGet("summary")]
+    [ProducesResponseType(typeof(SummaryResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status503ServiceUnavailable)]
+    public async Task<IActionResult> Summary([FromQuery] SummaryRequest request, CancellationToken cancellationToken = default)
+    {
+        if (store is null || summary is null) return NotConfigured();
+
+        var user = Request.Headers[SupplyChainCaller.UserHeader].ToString();
+        var role = Request.Headers[SupplyChainCaller.RoleHeader].ToString();
+        if (!SupplyChainCaller.TryParse(user, role, out var caller))
+            return Error(400, "IDENTITY_REQUIRED",
+                $"{SupplyChainCaller.UserHeader} and {SupplyChainCaller.RoleHeader} (buyer, planner or manager) are required.");
+
+        if (string.IsNullOrWhiteSpace(request.Division))
+            return Error(400, "PARAMETER_VALIDATION_FAILED", "division is required.");
+
+        var who = caller!.WithBuyerCodes(store.BuyerCodesFor(caller.User));
+        var result = await summary.GetAsync(who, request.Division.Trim(), request.Refresh, cancellationToken).ConfigureAwait(false);
+
+        return Ok(new SummaryResponse(
+            result.OpenLines,
+            result.Cards.ToDictionary(c => ToCamel(c.Key.ToString()), c => c.Value),
+            result.Backlog.Select(b => new BuyerBacklogDto(
+                b.Buyer, b.OpenLines, b.NoPo, b.OverdueToOrder, b.Ng, b.AwaitingConfirmation, b.NotUpdated)).ToList(),
+            result.LiveAvailable, HttpContext.TraceIdentifier));
+    }
+
     /// <summary>The Category menu buyers choose from, in order. Retired entries are left out.</summary>
     /// <response code="200">The active menu.</response>
     /// <response code="503">The Workbench is not configured.</response>
@@ -170,6 +214,9 @@ public sealed class WorkbenchEntriesController(
     /// <summary>An enum name, any case. A number ("1") is not a name, and neither is a value outside the enum.</summary>
     private static bool TryReadName<TEnum>(string text, out TEnum value) where TEnum : struct, Enum =>
         Enum.TryParse(text.Trim(), ignoreCase: true, out value) && !int.TryParse(text.Trim(), out _) && Enum.IsDefined(value);
+
+    private static string NamesOf<TEnum>() where TEnum : struct, Enum =>
+        string.Join(", ", Enum.GetNames<TEnum>().Select(ToCamel));
 
     private static string ToCamel(string name) => char.ToLowerInvariant(name[0]) + name[1..];
 

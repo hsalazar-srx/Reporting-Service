@@ -62,7 +62,7 @@ public sealed class WorkbenchRowsControllerTests : LineEntryTestBase
         var rows = new WorkbenchRowsService(Store, _movex, new OkNgPolicy(OkNgPolicyTests.Rules()), "100",
             NullLogger<WorkbenchRowsService>.Instance);
         var controller = configured
-            ? new WorkbenchEntriesController(Store, Service(), rows)
+            ? new WorkbenchEntriesController(Store, Service(), rows, new WorkbenchSummaryService(rows))
             : new WorkbenchEntriesController();
         var http = new DefaultHttpContext { TraceIdentifier = "trace-1" };
         if (user is not null) http.Request.Headers[SupplyChainCaller.UserHeader] = user;
@@ -203,6 +203,125 @@ public sealed class WorkbenchRowsControllerTests : LineEntryTestBase
         row.Live.State.Should().Be("None");
         row.Live.Eta.Should().BeNull();
         row.OkNg.Should().Be("NG");
+    }
+
+    // ---- cards ---------------------------------------------------------------------------------
+
+    [Theory]
+    [InlineData("noPo")]
+    [InlineData("NOPO")]
+    public async Task Rows_ACardNameInAnyCase_FiltersToThatCard(string card)
+    {
+        var result = await Controller(@"SRXGLOBALmanager", "manager").Rows(Req(change: r => r.Card = card));
+
+        Body<RowsResponse>(result, 200).Total.Should().Be(3);   // the test lines are all "No purchase order"
+    }
+
+    [Fact]
+    public async Task Rows_TheGoneCard_FindsNothingWhenNothingHasGone()
+    {
+        var result = await Controller(@"SRXGLOBALmanager", "manager").Rows(Req(change: r => r.Card = "gone"));
+
+        Body<RowsResponse>(result, 200).Rows.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("urgent")]
+    [InlineData("1")]
+    public async Task Rows_ACardThatIsNotOne_Is400_NamingTheChoices(string card)
+    {
+        var result = await Controller().Rows(Req(change: r => r.Card = card));
+
+        var error = Body<ErrorResponse>(result, 400);
+        error.Message.Should().Contain("card").And.Contain("noPo").And.Contain("overdueToOrder");
+    }
+
+    // ---- summary -----------------------------------------------------------------------------
+
+    private static SummaryRequest SummaryReq(string division = Division, bool refresh = false) =>
+        new() { Division = division, Refresh = refresh };
+
+    [Theory]
+    [InlineData(null, "buyer")]
+    [InlineData(@"SRXGLOBALbuyer01", "admin")]
+    public async Task Summary_MissingOrUnknownIdentity_Is400(string? user, string? role)
+    {
+        var result = await Controller(user, role).Summary(SummaryReq());
+
+        Body<ErrorResponse>(result, 400).Code.Should().Be("IDENTITY_REQUIRED");
+    }
+
+    [Fact]
+    public async Task Summary_NotConfigured_Is503()
+    {
+        var result = await Controller(configured: false).Summary(SummaryReq());
+
+        Body<ErrorResponse>(result, 503).Code.Should().Be("WORKBENCH_NOT_CONFIGURED");
+    }
+
+    [Fact]
+    public async Task Summary_WithoutADivision_Is400()
+    {
+        var result = await Controller().Summary(SummaryReq(division: " "));
+
+        Body<ErrorResponse>(result, 400).Code.Should().Be("PARAMETER_VALIDATION_FAILED");
+    }
+
+    [Fact]
+    public async Task Summary_AManager_GetsACountPerCard_KeyedByTheNamesTheListAccepts()
+    {
+        var result = await Controller(@"SRXGLOBALmanager", "manager").Summary(SummaryReq());
+
+        var body = Body<SummaryResponse>(result, 200);
+        body.OpenLines.Should().Be(3);
+        body.Cards.Keys.Should().BeEquivalentTo("noPo", "overdueToOrder", "ng", "awaitingConfirmation", "notUpdated", "gone");
+        body.Cards["noPo"].Should().Be(3);
+        body.Cards["gone"].Should().Be(0);
+        body.LiveAvailable.Should().BeTrue();
+        body.CorrelationId.Should().Be("trace-1");
+    }
+
+    [Fact]
+    public async Task Summary_ABuyer_GetsTheirOwnLinesOnly_AndTheirOwnBacklogRow()
+    {
+        var result = await Controller().Summary(SummaryReq());
+
+        var body = Body<SummaryResponse>(result, 200);
+        body.OpenLines.Should().Be(1);
+        body.Backlog.Should().ContainSingle().Which.Buyer.Should().Be(OwnBuyer);
+    }
+
+    [Fact]
+    public async Task Summary_TheBacklogRows_CarryEachFigure()
+    {
+        var result = await Controller(@"SRXGLOBALmanager", "manager").Summary(SummaryReq());
+
+        var row = Body<SummaryResponse>(result, 200).Backlog.Single(b => b.Buyer == OwnBuyer);
+        (row.OpenLines, row.NoPo, row.Ng, row.AwaitingConfirmation).Should().Be((1, 1, 1, 0));
+    }
+
+    [Fact]
+    public async Task Summary_WhenMovexIsDown_TheCardsThatNeedItAreNull_NotZero()
+    {
+        _movex.Down = true;
+
+        var result = await Controller(@"SRXGLOBALmanager", "manager").Summary(SummaryReq(LiveDivision));
+
+        var body = Body<SummaryResponse>(result, 200);
+        body.LiveAvailable.Should().BeFalse();
+        body.Cards["ng"].Should().BeNull();
+        body.Cards["awaitingConfirmation"].Should().BeNull();
+        body.Cards["noPo"].Should().Be(2);
+        body.Backlog.Single().Ng.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Summary_ARefreshRequest_ReadsMovexAgain()
+    {
+        await Controller().Summary(SummaryReq(LiveDivision));
+        await Controller().Summary(SummaryReq(LiveDivision, refresh: true));
+
+        _movex.Refreshes.Should().Equal(false, true);
     }
 
     // ---- filters, paging, refresh ------------------------------------------------------------

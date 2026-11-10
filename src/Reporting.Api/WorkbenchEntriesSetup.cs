@@ -4,7 +4,7 @@ using Reporting.Infrastructure.Pipeline;
 namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
-/// Startup wiring for the Supply Chain Workbench API (PATCH entry, GET categories, GET rows).
+/// Startup wiring for the Supply Chain Workbench API (PATCH entry, GET categories, GET rows, GET summary).
 /// Active only when <c>WorkbenchSync:DatabasePath</c> is set: without it nothing is registered and the
 /// endpoints answer 503 WORKBENCH_NOT_CONFIGURED. The daily sync has its own switch
 /// (<c>WorkbenchSync:Enabled</c>); the entry API does not depend on it.
@@ -61,6 +61,7 @@ public static class WorkbenchEntriesSetup
         });
         services.AddSingleton(sp => new WorkbenchRowsService(store, sp.GetRequiredService<ILivePoLineSource>(),
             new OkNgPolicy(rules), company, sp.GetRequiredService<ILogger<WorkbenchRowsService>>()));
+        services.AddSingleton(sp => new WorkbenchSummaryService(sp.GetRequiredService<WorkbenchRowsService>()));
     }
 
     /// <summary>
