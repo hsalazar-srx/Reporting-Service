@@ -188,6 +188,131 @@ public sealed class WorkbenchStore(string databasePath, int busyTimeoutSeconds =
                 $"Workbench database {databasePath} is schema version {version}; this build knows only up to {SchemaVersion}.");
     }
 
+    // ---- Reading lines -------------------------------------------------------------------------
+
+    /// <summary>
+    /// One page of stored lines with their entries, for the Workbench list. Month-order header rows are never
+    /// returned. Every filter value is a bound parameter and the sort is chosen from <see cref="LineSort"/>.
+    /// </summary>
+    public LinePage QueryLines(LineQuery query)
+    {
+        var parameters = new DynamicParameters();
+        parameters.Add("division", query.Division);
+
+        var where = new List<string> { "l.Division = @division", "l.IsMoHeader = 0" };
+
+        if (query.OwnerCodes is not null)
+        {
+            var codes = query.OwnerCodes.Select(c => c.Trim().ToUpperInvariant()).Where(c => c.Length > 0).Distinct().ToList();
+            if (codes.Count == 0) return new LinePage([], 0);
+            where.Add("UPPER(TRIM(l.Buyer)) IN @ownerCodes");
+            parameters.Add("ownerCodes", codes);
+        }
+
+        if (!string.IsNullOrWhiteSpace(query.Buyer))
+        {
+            where.Add("UPPER(TRIM(l.Buyer)) = @buyer");
+            parameters.Add("buyer", query.Buyer.Trim().ToUpperInvariant());
+        }
+        if (!string.IsNullOrWhiteSpace(query.Type))
+        {
+            where.Add("l.Type = @type COLLATE NOCASE");
+            parameters.Add("type", query.Type.Trim());
+        }
+        if (!string.IsNullOrWhiteSpace(query.Category))
+        {
+            where.Add("e.Category = @category COLLATE NOCASE");
+            parameters.Add("category", query.Category.Trim());
+        }
+        if (!string.IsNullOrWhiteSpace(query.Search))
+        {
+            // % and _ are ordinary characters in a part number, so they are escaped rather than treated as wildcards.
+            var text = query.Search.Trim().Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_");
+            where.Add("(" + string.Join(" OR ", SearchColumns.Select(column => $"l.{column} LIKE @search ESCAPE '\\'")) + ")");
+            parameters.Add("search", $"%{text}%");
+        }
+        if (!query.IncludeGone)
+            where.Add("l.ClosedDate IS NULL");
+
+        var from = """
+            FROM Line l
+            LEFT JOIN LineEntry e ON e.Division = l.Division AND e.LineKey = l.LineKey
+            """;
+        var filter = string.Join(" AND ", where);
+
+        // Ties are broken by the key, so a row can neither repeat nor vanish between two pages.
+        var order = $"{SortColumn(query.Sort)} {(query.Descending ? "DESC" : "ASC")}, l.LineKey ASC";
+        parameters.Add("size", query.EffectivePageSize);
+        parameters.Add("offset", (query.EffectivePage - 1) * query.EffectivePageSize);
+
+        using var connection = Open();
+        var total = connection.ExecuteScalar<int>($"SELECT COUNT(*) {from} WHERE {filter};", parameters);
+        var rows = connection.Query<StoredLineRow>($"""
+            SELECT l.LineKey, l.MoOrder, l.MoStartDate, l.Item, l.Description, l.Supplier, l.Customer, l.Buyer,
+                   l.Type, l.Status, l.BuyStatus, l.ReqQty, l.QtyShort, l.PlannedDate, l.PoLine, l.ClosedDate,
+                   e.Category, e.Details, e.PlannersNotes, e.UpdatedBy, e.UpdatedUtc
+            {from}
+            WHERE {filter}
+            ORDER BY {order}
+            LIMIT @size OFFSET @offset;
+            """, parameters);
+
+        return new LinePage(rows.Select(r => r.ToLine()).ToList(), total);
+    }
+
+    /// <summary>The Line columns a search box looks in. Fixed names, never caller text.</summary>
+    private static readonly string[] SearchColumns = ["Item", "MoOrder", "Description", "Supplier", "Customer", "PoLine"];
+
+    private static string SortColumn(LineSort sort) => sort switch
+    {
+        LineSort.MoStartDate => "l.MoStartDate",
+        LineSort.Item => "l.Item COLLATE NOCASE",
+        LineSort.Buyer => "l.Buyer COLLATE NOCASE",
+        LineSort.Supplier => "l.Supplier COLLATE NOCASE",
+        LineSort.Customer => "l.Customer COLLATE NOCASE",
+        LineSort.Type => "l.Type COLLATE NOCASE",
+        LineSort.Status => "l.Status COLLATE NOCASE",
+        LineSort.PlannedDate => "l.PlannedDate",
+        LineSort.Category => "e.Category COLLATE NOCASE",
+        LineSort.Updated => "e.UpdatedUtc",
+        _ => throw new ArgumentOutOfRangeException(nameof(sort), sort, "Unknown sort column."),
+    };
+
+    /// <summary>A joined Line + LineEntry row as SQLite returns it: dates as text, quantities as REAL.</summary>
+    private sealed class StoredLineRow
+    {
+        public string LineKey { get; set; } = "";
+        public string MoOrder { get; set; } = "";
+        public string? MoStartDate { get; set; }
+        public string Item { get; set; } = "";
+        public string? Description { get; set; }
+        public string? Supplier { get; set; }
+        public string? Customer { get; set; }
+        public string? Buyer { get; set; }
+        public string? Type { get; set; }
+        public string? Status { get; set; }
+        public string? BuyStatus { get; set; }
+        public double? ReqQty { get; set; }
+        public double? QtyShort { get; set; }
+        public string? PlannedDate { get; set; }
+        public string? PoLine { get; set; }
+        public string? ClosedDate { get; set; }
+        public string? Category { get; set; }
+        public string? Details { get; set; }
+        public string? PlannersNotes { get; set; }
+        public string? UpdatedBy { get; set; }
+        public string? UpdatedUtc { get; set; }
+
+        public WorkbenchLine ToLine() => new(
+            LineKey, MoOrder, ParseDay(MoStartDate), Item, Description, Supplier, Customer, Buyer, Type, Status, BuyStatus,
+            ReqQty is null ? null : (decimal)ReqQty, QtyShort is null ? null : (decimal)QtyShort,
+            ParseDay(PlannedDate), PoLine, ParseDay(ClosedDate),
+            new LineEntryRecord(Category, Details, PlannersNotes, UpdatedBy, UpdatedUtc));
+
+        private static DateOnly? ParseDay(string? text) =>
+            text is null ? null : DateOnly.ParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture);
+    }
+
     // ---- Line entries --------------------------------------------------------------------------
 
     /// <summary>
