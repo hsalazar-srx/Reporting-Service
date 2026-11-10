@@ -65,7 +65,6 @@ public sealed record WorkbenchLine(
     string? Type,
     string? Status,
     string? BuyStatus,
-    int? LeadTimeDays,
     decimal? ReqQty,
     decimal? QtyShort,
     DateOnly? PlannedDate,

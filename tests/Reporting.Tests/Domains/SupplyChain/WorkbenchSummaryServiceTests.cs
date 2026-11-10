@@ -88,7 +88,7 @@ public sealed class WorkbenchSummaryServiceTests : IDisposable
 
     private static MspOutputLine Line(string item, string buyer, string? poLine = null, Func<MspOutputLine, MspOutputLine>? change = null)
     {
-        var line = WorkbenchStoreTests.Component("9118010", item, poLine) with { Buyer = buyer, PoLine = poLine, LeadTimeDays = 53, BuyStatus = "Open PO" };
+        var line = WorkbenchStoreTests.Component("9118010", item, poLine) with { Buyer = buyer, PoLine = poLine, BuyStatus = "OK" };
         return change is null ? line : change(line);
     }
 

@@ -14,13 +14,13 @@ public sealed class CardsTests
     private static readonly CardContext Context = new(Today, NowUtc, new OkNgPolicy(OkNgPolicyTests.Rules()));
 
     private static WorkbenchRow Row(
-        string? buyStatus = "Open PO", DateOnly? moStart = null, int? lead = null, DateOnly? closed = null,
+        string? buyStatus = "OK", DateOnly? moStart = null, DateOnly? planned = null, DateOnly? closed = null,
         string? updatedUtc = "2026-11-09T01:00:00", LiveData live = LiveData.Found, string? poStatus = "35",
         OkNg? okNg = OkNg.Ok)
     {
         var entry = new LineEntryRecord(null, null, null, updatedUtc is null ? null : "SRXGLOBAL\\x", updatedUtc);
         var line = new WorkbenchLine("9118010|ITEM1|1", "9118010", moStart, "ITEM1", null, null, null, "BUYER1", "C",
-            "Late Order", buyStatus, lead, 10m, null, null, "5308890.1.1", closed, entry);
+            "Late Order", buyStatus, 10m, null, planned, "5308890.1.1", closed, entry);
         return new WorkbenchRow(line, live, live == LiveData.Found ? poStatus : null, null, null, okNg);
     }
 
@@ -32,41 +32,45 @@ public sealed class CardsTests
     [InlineData("No purchase order", true)]
     [InlineData("  no purchase order ", true)]
     [InlineData("Unconfirmed PO", false)]
-    [InlineData("Open PO", false)]
+    [InlineData("OK", false)]
     [InlineData(null, false)]
     public void NoPo_IsALineMspSaysHasNoPurchaseOrder(string? buyStatus, bool expected) =>
         In(Card.NoPo, Row(buyStatus)).Should().Be(expected);
 
     // ---- Overdue to order -------------------------------------------------------------------
+    // On a no-PO line MSP writes Planned Date = today + lead time in weekdays (MSP.php:326): when the goods would
+    // arrive if ordered now. Figures below are from the 10 Nov 2026 D100 file.
+
+    private static readonly DateOnly Jan22 = new(2027, 1, 22);   // planned for a 53-weekday lead time
 
     [Fact]
-    public void Overdue_ANoPoLine_WhoseMoStartMinusLeadTime_HasPassed()
+    public void Overdue_ANoPoLine_ThatWouldArriveAfterItsMoStarts()
     {
-        // MO starts 20 Nov, lead time 20 days: it had to be ordered by 31 Oct.
-        In(Card.OverdueToOrder, Row("No purchase order", new DateOnly(2026, 11, 20), lead: 20)).Should().BeTrue();
+        // MO started 4 Jun 2026; ordered today it would arrive 22 Jan 2027.
+        In(Card.OverdueToOrder, Row("No purchase order", new DateOnly(2026, 6, 4), planned: Jan22)).Should().BeTrue();
     }
 
     [Fact]
-    public void Overdue_TheOrderByDayItself_IsNotYetOverdue()
+    public void Overdue_AMoFarEnoughAhead_IsNotOverdue()
     {
-        // MO starts 20 Nov, lead time 10 days: the order-by day is today, 10 Nov.
-        In(Card.OverdueToOrder, Row("No purchase order", new DateOnly(2026, 11, 20), lead: 10)).Should().BeFalse();
+        In(Card.OverdueToOrder, Row("No purchase order", new DateOnly(2027, 3, 1), planned: Jan22)).Should().BeFalse();
     }
 
     [Fact]
-    public void Overdue_TimeToSpare_IsNotOverdue() =>
-        In(Card.OverdueToOrder, Row("No purchase order", new DateOnly(2026, 12, 20), lead: 10)).Should().BeFalse();
+    public void Overdue_ArrivingOnTheMoStartDay_IsOnTime() =>
+        In(Card.OverdueToOrder, Row("No purchase order", Jan22, planned: Jan22)).Should().BeFalse();
 
     [Theory]
     [InlineData(false, true)]    // no MO start date
-    [InlineData(true, false)]    // no lead time: not guessed as 0
-    public void Overdue_WithoutTheDatesToWorkItOut_IsNotOverdue(bool hasMoStart, bool hasLead) =>
-        In(Card.OverdueToOrder, Row("No purchase order", hasMoStart ? new DateOnly(2026, 11, 1) : null, hasLead ? 5 : null))
-            .Should().BeFalse();
+    [InlineData(true, false)]    // no planned date: not guessed
+    public void Overdue_WithoutBothDates_IsNotOverdue(bool hasMoStart, bool hasPlanned) =>
+        In(Card.OverdueToOrder, Row("No purchase order", hasMoStart ? new DateOnly(2026, 6, 4) : null,
+            planned: hasPlanned ? Jan22 : null)).Should().BeFalse();
 
     [Fact]
     public void Overdue_ALineThatHasAPo_IsNotOverdueToOrder() =>
-        In(Card.OverdueToOrder, Row("Open PO", new DateOnly(2026, 11, 20), lead: 20)).Should().BeFalse();
+        // MSP has its own word for a late PO ("Late Order"); that is not this card.
+        In(Card.OverdueToOrder, Row("Late Order", new DateOnly(2026, 6, 4), planned: Jan22)).Should().BeFalse();
 
     // ---- NG -----------------------------------------------------------------------------------
 
@@ -127,7 +131,7 @@ public sealed class CardsTests
     [InlineData(Card.NotUpdated)]
     public void AGoneLine_IsInNoOtherCard(Card card)
     {
-        var gone = Row("No purchase order", new DateOnly(2026, 11, 20), lead: 20, closed: new DateOnly(2026, 11, 5),
+        var gone = Row("No purchase order", new DateOnly(2026, 6, 4), planned: Jan22, closed: new DateOnly(2026, 11, 5),
             updatedUtc: null, poStatus: "20", okNg: OkNg.Ng);
 
         In(card, gone).Should().BeFalse();

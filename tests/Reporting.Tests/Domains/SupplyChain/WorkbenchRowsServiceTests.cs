@@ -189,7 +189,7 @@ public sealed class WorkbenchRowsServiceTests : IDisposable
     [Fact]
     public async Task ACard_ListsOnlyItsLines_AndTheTotalCountsOnlyThem()
     {
-        Load(NoPo("ITEM1", "BUYER1"), NoPo("ITEM2", "BUYER1"), Line("ITEM3", "BUYER1", "5308890.1.1", l => l with { BuyStatus = "Open PO" }));
+        Load(NoPo("ITEM1", "BUYER1"), NoPo("ITEM2", "BUYER1"), Line("ITEM3", "BUYER1", "5308890.1.1", l => l with { BuyStatus = "OK" }));
         _movex.Holds("5308890.1.1");
 
         var result = await Service().GetRowsAsync(Manager, Query(), null, card: Card.NoPo);

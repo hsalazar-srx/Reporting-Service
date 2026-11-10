@@ -259,7 +259,7 @@ public sealed class WorkbenchStore(string databasePath, int busyTimeoutSeconds =
         var total = connection.ExecuteScalar<int>($"SELECT COUNT(*) {from} WHERE {filter};", parameters);
         var rows = connection.Query<StoredLineRow>($"""
             SELECT l.LineKey, l.MoOrder, l.MoStartDate, l.Item, l.Description, l.Supplier, l.Customer, l.Buyer,
-                   l.Type, l.Status, l.BuyStatus, l.LeadTimeDays, l.ReqQty, l.QtyShort, l.PlannedDate, l.PoLine, l.ClosedDate,
+                   l.Type, l.Status, l.BuyStatus, l.ReqQty, l.QtyShort, l.PlannedDate, l.PoLine, l.ClosedDate,
                    e.Category, e.Details, e.PlannersNotes, e.UpdatedBy, e.UpdatedUtc
             {from}
             WHERE {filter}
@@ -302,7 +302,6 @@ public sealed class WorkbenchStore(string databasePath, int busyTimeoutSeconds =
         public string? Type { get; set; }
         public string? Status { get; set; }
         public string? BuyStatus { get; set; }
-        public long? LeadTimeDays { get; set; }
         public double? ReqQty { get; set; }
         public double? QtyShort { get; set; }
         public string? PlannedDate { get; set; }
@@ -316,7 +315,7 @@ public sealed class WorkbenchStore(string databasePath, int busyTimeoutSeconds =
 
         public WorkbenchLine ToLine() => new(
             LineKey, MoOrder, ParseDay(MoStartDate), Item, Description, Supplier, Customer, Buyer, Type, Status, BuyStatus,
-            LeadTimeDays is null ? null : (int)LeadTimeDays, ReqQty is null ? null : (decimal)ReqQty, QtyShort is null ? null : (decimal)QtyShort,
+            ReqQty is null ? null : (decimal)ReqQty, QtyShort is null ? null : (decimal)QtyShort,
             ParseDay(PlannedDate), PoLine, ParseDay(ClosedDate),
             new LineEntryRecord(Category, Details, PlannersNotes, UpdatedBy, UpdatedUtc));
 

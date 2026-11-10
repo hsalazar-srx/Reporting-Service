@@ -11,7 +11,7 @@ public enum Card
     /// <summary>MSP lines that have no purchase order yet.</summary>
     NoPo,
 
-    /// <summary>No-PO lines whose order-by day (MO start minus lead time) has passed.</summary>
+    /// <summary>No-PO lines that would arrive after their MO starts even if ordered today.</summary>
     OverdueToOrder,
 
     /// <summary>Lines whose OK/NG is NG: no ETA, or an ETA after the MO starts.</summary>
@@ -36,11 +36,16 @@ public sealed record CardContext(DateOnly Today, DateTime NowUtc, IOkNgPolicy Po
 ///
 /// Every card but <see cref="Card.Gone"/> looks at open lines only; a gone line is in "Gone from MSP" and nowhere else.
 ///
-/// Source of the definitions: the Supply Chain mockup v4 (a design, not a verified legacy behaviour), with the MSP
-/// Buy Status text taken from that mockup and the MSP reader's test sample. Unverified assumptions to check
-/// against a current D100 file and with Ruwani and Kar Mei:
-///  - MSP writes "No purchase order" in Buy Status for a line with no PO (<see cref="NoPoBuyStatus"/>);
-///  - "overdue to order" means MO start minus MSP's lead time (days) is before today.
+/// Where the definitions come from (legacy MSP, read 2026-11-10; the 10 Nov 2026 D100 file agrees):
+///  - "No purchase order" is the Buy Status MSP writes for an item that needs a PO and has none
+///    (Model/MSP.php:332).
+///  - "Unconfirmed PO" is MSP's name for a PO line at status 20 (MSP.php:270-275), which is why Awaiting
+///    confirmation uses the statuses that carry no ETA.
+///  - On a no-PO line MSP writes Planned Date as today plus the item's lead time in weekdays (MSP.php:326), the
+///    day the goods would arrive if ordered now. MSP calls a PO "Late Order" when its planned date is after the
+///    MO's material due date (MSP.php:282); the same test on a no-PO line is "overdue to order": Planned Date
+///    after MO Start. Using MSP's own Planned Date avoids re-doing the weekday arithmetic.
+/// Not from MSP: the 7-day window of Not updated (mockup v4, to confirm with Ruwani and Kar Mei).
 /// </summary>
 public static class Cards
 {
@@ -65,7 +70,7 @@ public static class Cards
         return card switch
         {
             Card.NoPo => IsNoPo(line),
-            Card.OverdueToOrder => IsNoPo(line) && IsPastOrderBy(line, context.Today),
+            Card.OverdueToOrder => IsNoPo(line) && ArrivesAfterMoStarts(line),
             Card.Ng => row.OkNg == OkNg.Ng,
             Card.AwaitingConfirmation => row.Live == LiveData.Found && context.Policy.IsAwaitingConfirmation(row.PoStatus),
             Card.NotUpdated => IsNotUpdated(line.Entry.UpdatedUtc, context.NowUtc),
@@ -76,9 +81,9 @@ public static class Cards
     private static bool IsNoPo(WorkbenchLine line) =>
         string.Equals(line.BuyStatus?.Trim(), NoPoBuyStatus, StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>Without an MO start or a lead time there is no order-by day, so the line is not called overdue.</summary>
-    private static bool IsPastOrderBy(WorkbenchLine line, DateOnly today) =>
-        line.MoStartDate is { } start && line.LeadTimeDays is { } lead && start.AddDays(-lead) < today;
+    /// <summary>Arriving on the MO start day is on time; without both dates the line is not called overdue.</summary>
+    private static bool ArrivesAfterMoStarts(WorkbenchLine line) =>
+        line.PlannedDate is { } planned && line.MoStartDate is { } start && planned > start;
 
     private static bool IsNotUpdated(string? updatedUtc, DateTime nowUtc) =>
         !DateTime.TryParseExact(updatedUtc, StampFormat, CultureInfo.InvariantCulture,

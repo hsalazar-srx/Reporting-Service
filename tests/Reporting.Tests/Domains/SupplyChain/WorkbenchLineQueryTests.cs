@@ -86,13 +86,13 @@ public sealed class WorkbenchLineQueryTests : IDisposable
     }
 
     [Fact]
-    public void Query_ReturnsTheMspLeadTime_AndNullWhenMspHadNone()
+    public void Query_ReturnsThePlannedDate_AndNullWhenMspHadNone()
     {
-        Load(Line("9118010", "ITEM1", "BUYER1"), Line("9118010", "ITEM2", "BUYER1", l => l with { LeadTimeDays = null }));
+        Load(Line("9118010", "ITEM1", "BUYER1"), Line("9118010", "ITEM2", "BUYER1", l => l with { PlannedDate = null }));
 
         var lines = _store.QueryLines(Everything() with { Sort = LineSort.Item }).Lines;
 
-        lines.Select(l => l.LeadTimeDays).Should().Equal(53, null);   // 53 is the test component's lead time
+        lines.Select(l => l.PlannedDate).Should().Equal(new DateOnly(2027, 1, 15), null);   // 15 Jan 2027 is the test component's
     }
 
     [Fact]
