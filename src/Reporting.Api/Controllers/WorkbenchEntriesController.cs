@@ -19,11 +19,14 @@ namespace Reporting.Api.Controllers;
 [Produces("application/json")]
 public sealed class WorkbenchEntriesController(
     WorkbenchStore? store = null, LineEntryService? entries = null, WorkbenchRowsService? rows = null,
-    WorkbenchSummaryService? summary = null)
+    WorkbenchSummaryService? summary = null, DailyCountService? counts = null)
     : ControllerBase
 {
     /// <summary>Seconds a client is told to wait before saving again when the store is busy.</summary>
     private const int RetryAfterSeconds = 2;
+
+    /// <summary>The longest trend asked for: a year.</summary>
+    private const int MaxTrendWeeks = 52;
 
     /// <summary>
     /// The Workbench list: stored MSP lines with the PO status and ETA MOVEX holds now, and OK/NG. A buyer sees
@@ -173,6 +176,39 @@ public sealed class WorkbenchEntriesController(
             result.Backlog.Select(b => new BuyerBacklogDto(
                 b.Buyer, b.OpenLines, b.NoPo, b.OverdueToOrder, b.Ng, b.AwaitingConfirmation, b.NotUpdated)).ToList(),
             result.LiveAvailable, HttpContext.TraceIdentifier));
+    }
+
+    /// <summary>
+    /// The Dashboard trend: the daily figures recorded at each sync over the last N weeks, for what the caller may see.
+    /// </summary>
+    /// <response code="200">The days with figures, oldest first. A card is null on a day MOVEX could not be read.</response>
+    /// <response code="400">Identity headers missing, no division, or `weeks` outside 1 to 52.</response>
+    /// <response code="503">The Workbench is not configured.</response>
+    [HttpGet("trend")]
+    [ProducesResponseType(typeof(TrendResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status503ServiceUnavailable)]
+    public Task<IActionResult> Trend([FromQuery] TrendRequest request)
+    {
+        if (store is null || counts is null) return Task.FromResult(NotConfigured());
+
+        var user = Request.Headers[SupplyChainCaller.UserHeader].ToString();
+        var role = Request.Headers[SupplyChainCaller.RoleHeader].ToString();
+        if (!SupplyChainCaller.TryParse(user, role, out var caller))
+            return Task.FromResult(Error(400, "IDENTITY_REQUIRED",
+                $"{SupplyChainCaller.UserHeader} and {SupplyChainCaller.RoleHeader} (buyer, planner or manager) are required."));
+
+        if (string.IsNullOrWhiteSpace(request.Division))
+            return Task.FromResult(Error(400, "PARAMETER_VALIDATION_FAILED", "division is required."));
+        if (request.Weeks is < 1 or > MaxTrendWeeks)
+            return Task.FromResult(Error(400, "PARAMETER_VALIDATION_FAILED", $"weeks must be 1 to {MaxTrendWeeks}."));
+
+        var who = caller!.WithBuyerCodes(store.BuyerCodesFor(caller.User));
+        var days = counts.GetTrend(who, request.Division.Trim(), request.Weeks)
+            .Select(d => new TrendDayDto(d.Day, d.OpenLines, d.Cards.ToDictionary(c => ToCamel(c.Key.ToString()), c => c.Value)))
+            .ToList();
+
+        return Task.FromResult<IActionResult>(Ok(new TrendResponse(days, HttpContext.TraceIdentifier)));
     }
 
     /// <summary>The Category menu buyers choose from, in order. Retired entries are left out.</summary>

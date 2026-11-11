@@ -56,13 +56,17 @@ public sealed class WorkbenchRowsControllerTests : LineEntryTestBase
         _movex.Data[reference] = new LivePoLine(reference, "35", "35", confirmed, 20261103);
     }
 
+    private DailyCountService Counts(WorkbenchRowsService? rows = null) =>
+        new(Store, new WorkbenchSummaryService(rows ?? new WorkbenchRowsService(Store, _movex, new OkNgPolicy(OkNgPolicyTests.Rules()),
+            "100", NullLogger<WorkbenchRowsService>.Instance)), TimeProvider.System, NullLogger<DailyCountService>.Instance);
+
     private WorkbenchEntriesController Controller(string? user = @"SRXGLOBAL\abuyer01", string? role = "buyer",
         bool configured = true)
     {
         var rows = new WorkbenchRowsService(Store, _movex, new OkNgPolicy(OkNgPolicyTests.Rules()), "100",
             NullLogger<WorkbenchRowsService>.Instance);
         var controller = configured
-            ? new WorkbenchEntriesController(Store, Service(), rows, new WorkbenchSummaryService(rows))
+            ? new WorkbenchEntriesController(Store, Service(), rows, new WorkbenchSummaryService(rows), Counts(rows))
             : new WorkbenchEntriesController();
         var http = new DefaultHttpContext { TraceIdentifier = "trace-1" };
         if (user is not null) http.Request.Headers[SupplyChainCaller.UserHeader] = user;
@@ -322,6 +326,77 @@ public sealed class WorkbenchRowsControllerTests : LineEntryTestBase
         await Controller().Summary(SummaryReq(LiveDivision, refresh: true));
 
         _movex.Refreshes.Should().Equal(false, true);
+    }
+
+    // ---- trend ---------------------------------------------------------------------------------
+
+    private static TrendRequest TrendReq(string division = LiveDivision, int weeks = 8) => new() { Division = division, Weeks = weeks };
+
+    [Theory]
+    [InlineData(null, "buyer")]
+    [InlineData(@"SRXGLOBALbuyer01", "admin")]
+    public async Task Trend_MissingOrUnknownIdentity_Is400(string? user, string? role)
+    {
+        var result = await Controller(user, role).Trend(TrendReq());
+
+        Body<ErrorResponse>(result, 400).Code.Should().Be("IDENTITY_REQUIRED");
+    }
+
+    [Fact]
+    public async Task Trend_NotConfigured_Is503()
+    {
+        var result = await Controller(configured: false).Trend(TrendReq());
+
+        Body<ErrorResponse>(result, 503).Code.Should().Be("WORKBENCH_NOT_CONFIGURED");
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    [InlineData(53)]
+    public async Task Trend_WeeksOutsideOneToFiftyTwo_Is400(int weeks)
+    {
+        var result = await Controller().Trend(TrendReq(weeks: weeks));
+
+        Body<ErrorResponse>(result, 400).Message.Should().Contain("weeks");
+    }
+
+    [Fact]
+    public async Task Trend_WithoutADivision_Is400()
+    {
+        var result = await Controller().Trend(TrendReq(division: " "));
+
+        Body<ErrorResponse>(result, 400).Code.Should().Be("PARAMETER_VALIDATION_FAILED");
+    }
+
+    [Fact]
+    public async Task Trend_ReturnsEachDayWrittenWithItsFigures_KeyedByCardName()
+    {
+        await Counts().WriteAsync(LiveDivision, force: true);
+
+        var result = await Controller(@"SRXGLOBALmanager", "manager").Trend(TrendReq());
+
+        var body = Body<TrendResponse>(result, 200);
+        var day = body.Days.Should().ContainSingle().Subject;
+        day.Date.Should().Be(DateOnly.FromDateTime(DateTime.Now));
+        day.OpenLines.Should().Be(2);
+        day.Cards.Keys.Should().BeEquivalentTo("noPo", "overdueToOrder", "ng", "awaitingConfirmation", "notUpdated");
+        day.Cards["noPo"].Should().Be(2);
+        day.Cards["ng"].Should().Be(1);
+        body.CorrelationId.Should().Be("trace-1");
+    }
+
+    [Fact]
+    public async Task Trend_ABuyer_GetsTheirOwnLinesOnly()
+    {
+        await Counts().WriteAsync(LiveDivision, force: true);
+
+        var result = await Controller().Trend(TrendReq());   // abuyer01 -> ABUYER01, who holds both L lines
+
+        Body<TrendResponse>(result, 200).Days.Single().OpenLines.Should().Be(2);
+
+        var other = await Controller(@"SRXGLOBAL\someoneelse").Trend(TrendReq());
+        Body<TrendResponse>(other, 200).Days.Should().BeEmpty();
     }
 
     // ---- filters, paging, refresh ------------------------------------------------------------

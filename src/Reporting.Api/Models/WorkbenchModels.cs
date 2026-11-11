@@ -154,3 +154,23 @@ public sealed record SummaryResponse(
     IReadOnlyList<BuyerBacklogDto> Backlog,
     bool LiveAvailable,
     string CorrelationId);
+
+/// <summary>Query string of GET api/v1/supplychain/workbench/trend.</summary>
+public sealed class TrendRequest
+{
+    /// <summary>MSP division, e.g. D for Melbourne.</summary>
+    public string? Division { get; set; }
+
+    /// <summary>How many weeks back to go, 1 to 52. Default 8.</summary>
+    public int Weeks { get; set; } = 8;
+}
+
+/// <summary>
+/// One day of the trend. Cards is keyed like the summary (noPo, overdueToOrder, ng, awaitingConfirmation,
+/// notUpdated); a value is null when that day's figures were written while MOVEX could not be read, so the chart
+/// shows a gap rather than a zero.
+/// </summary>
+public sealed record TrendDayDto(DateOnly Date, int OpenLines, IReadOnlyDictionary<string, int?> Cards);
+
+/// <summary>The days that have figures in the window, oldest first, for what the caller may see. Days without a sync are absent.</summary>
+public sealed record TrendResponse(IReadOnlyList<TrendDayDto> Days, string CorrelationId);

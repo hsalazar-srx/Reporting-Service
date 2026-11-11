@@ -147,6 +147,21 @@ public sealed class WorkbenchEntriesSetupTests : IDisposable
     }
 
     [Fact]
+    public async Task TheTrendEndpoint_IsServed_AndTheDailyCountServiceIsRegistered()
+    {
+        using var services = Build(WithMovex());
+        services.InitialiseWorkbenchEntries();
+        services.GetRequiredService<DailyCountService>().Should().NotBeNull();
+        var controller = CreateController(services);
+        controller.Request.Headers[SupplyChainCaller.UserHeader] = @"SRXGLOBAL\amanager";
+        controller.Request.Headers[SupplyChainCaller.RoleHeader] = "manager";
+
+        var result = await controller.Trend(new TrendRequest { Division = "D" });
+
+        result.Should().BeAssignableTo<ObjectResult>().Which.StatusCode.Should().Be(200);
+    }
+
+    [Fact]
     public void LiveReadSettings_HaveDefaults_AndAreBoundFromConfiguration()
     {
         using var defaults = Build(WithMovex());
