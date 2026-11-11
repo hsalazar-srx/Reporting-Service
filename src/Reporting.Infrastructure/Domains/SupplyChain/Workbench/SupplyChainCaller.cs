@@ -29,6 +29,10 @@ public sealed record SupplyChainCaller(string User, SupplyChainRole Role, IReadO
     /// <summary>The same person with the MOVEX buyer codes their account maps to.</summary>
     public SupplyChainCaller WithBuyerCodes(IReadOnlyList<string> buyerCodes) => this with { BuyerCodes = buyerCodes };
 
+    /// <summary>The buyer codes whose lines this person may see: null for every line, else their own codes.</summary>
+    public IReadOnlyCollection<string>? VisibleBuyerCodes =>
+        SupplyChainPermissions.For(Role).Sees == LineScope.All ? null : BuyerCodes;
+
     public bool CanSee(string? lineBuyerCode) =>
         InScope(SupplyChainPermissions.For(Role).Sees, lineBuyerCode);
 

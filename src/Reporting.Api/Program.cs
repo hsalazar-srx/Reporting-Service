@@ -132,7 +132,9 @@ try
                 sp.GetRequiredService<ILogger<WorkbenchSync>>()).Run();
         },
         TimeProvider.System,
-        sp.GetRequiredService<ILogger<WorkbenchSyncService>>()));
+        sp.GetRequiredService<ILogger<WorkbenchSyncService>>(),
+        // After each sync, the day's figures for the Dashboard trend (registered when DatabasePath is set).
+        sp.GetService<DailyCountService>() is { } dailyCounts ? dailyCounts.AfterSyncAsync : null));
 
     // The entry API (PATCH entry, GET categories) over the same SQLite file. Active when DatabasePath is set.
     builder.Services.AddWorkbenchEntries(builder.Configuration);

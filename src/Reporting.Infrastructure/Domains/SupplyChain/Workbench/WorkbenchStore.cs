@@ -22,6 +22,17 @@ public sealed record SyncRunResult(
     public const string Failed = "Failed";
 }
 
+/// <summary>One buyer's figure for one bucket of a day. Cards are Kind "Card" with the card's name as the bucket.</summary>
+public sealed record DailyCountRow(string Buyer, string Kind, string Bucket, int Count)
+{
+    public const string CardKind = "Card";
+    public const string OpenKind = "Open";
+    public const string OpenBucket = "Lines";
+}
+
+/// <summary>A day's figure for one bucket, summed over the buyers asked about.</summary>
+public sealed record DailyTotal(DateOnly Day, string Kind, string Bucket, int Count);
+
 /// <summary>
 /// The Workbench's own SQLite file: the lines MSP reports (refreshed by each sync), the buyers'
 /// entries against them, a log of every buyer edit, and a record of each sync.
@@ -558,6 +569,74 @@ public sealed class WorkbenchStore(string databasePath, int busyTimeoutSeconds =
                 result.RowsRead, result.LinesNew, result.LinesUpdated, result.LinesClosed, result.LinesReopened,
             },
             transaction);
+
+    // ---- Daily counts ----------------------------------------------------------------------------
+
+    /// <summary>
+    /// Replaces a day's figures for a division (all its buyers and buckets) in one transaction, so a second sync
+    /// the same day overwrites the first rather than adding to it.
+    /// </summary>
+    public void ReplaceDailyCounts(DateOnly day, string division, IReadOnlyCollection<DailyCountRow> rows)
+    {
+        using var connection = Open();
+        using var transaction = connection.BeginTransaction();
+        var date = Day(day);
+        connection.Execute("DELETE FROM DailyCount WHERE CountDate = @date AND Division = @division;",
+            new { date, division }, transaction);
+        connection.Execute("""
+            INSERT INTO DailyCount (CountDate, Division, Buyer, Kind, Bucket, Count)
+            VALUES (@date, @division, @Buyer, @Kind, @Bucket, @Count);
+            """,
+            rows.Select(r => new { date, division, r.Buyer, r.Kind, r.Bucket, r.Count }), transaction);
+        transaction.Commit();
+    }
+
+    /// <summary>
+    /// Whether a day's figures include the cards that need MOVEX (the NG card is the marker). A day written while
+    /// MOVEX was down has no such rows, so a later check knows to try again.
+    /// </summary>
+    public bool HasLiveDailyCounts(DateOnly day, string division)
+    {
+        using var connection = Open();
+        return connection.ExecuteScalar<long>("""
+            SELECT COUNT(*) FROM DailyCount
+             WHERE CountDate = @date AND Division = @division AND Kind = @kind AND Bucket = @bucket;
+            """, new { date = Day(day), division, kind = DailyCountRow.CardKind, bucket = nameof(Card.Ng) }) > 0;
+    }
+
+    /// <summary>
+    /// The figures of each day from <paramref name="from"/> to <paramref name="to"/> (inclusive), oldest first,
+    /// summed over buyers. <paramref name="buyers"/> limits the sum to those buyer codes (null = every buyer).
+    /// </summary>
+    public IReadOnlyList<DailyTotal> ReadDailyCounts(
+        string division, DateOnly from, DateOnly to, IReadOnlyCollection<string>? buyers)
+    {
+        var parameters = new DynamicParameters();
+        parameters.Add("division", division);
+        parameters.Add("from", Day(from));
+        parameters.Add("to", Day(to));
+
+        var buyerFilter = string.Empty;
+        if (buyers is not null)
+        {
+            var codes = buyers.Select(c => c.Trim().ToUpperInvariant()).Where(c => c.Length > 0).Distinct().ToList();
+            if (codes.Count == 0) return [];
+            buyerFilter = "AND UPPER(TRIM(Buyer)) IN @buyers";
+            parameters.Add("buyers", codes);
+        }
+
+        using var connection = Open();
+        return connection.Query<(string CountDate, string Kind, string Bucket, long Total)>($"""
+            SELECT CountDate, Kind, Bucket, SUM(Count) AS Total
+              FROM DailyCount
+             WHERE Division = @division AND CountDate BETWEEN @from AND @to {buyerFilter}
+             GROUP BY CountDate, Kind, Bucket
+             ORDER BY CountDate, Kind, Bucket;
+            """, parameters)
+            .Select(r => new DailyTotal(DateOnly.ParseExact(r.CountDate, "yyyy-MM-dd", CultureInfo.InvariantCulture),
+                r.Kind, r.Bucket, (int)r.Total))
+            .ToList();
+    }
 
     private static string? Day(DateOnly? date) => date?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 

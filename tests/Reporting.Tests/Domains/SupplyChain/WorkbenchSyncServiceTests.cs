@@ -64,6 +64,47 @@ public sealed class WorkbenchSyncServiceTests
         service.LastStatus.Should().Be(status);
     }
 
+    // ── After a sync ─────────────────────────────────────────────────────────
+
+    private static WorkbenchSyncService ServiceWithHook(
+        Func<IReadOnlyList<SyncRunResult>> run, Func<IReadOnlyList<SyncRunResult>, CancellationToken, Task> afterRun) =>
+        new(new WorkbenchSyncOptions { Enabled = true, CheckIntervalMinutes = 600 }, run, TimeProvider.System,
+            NullLogger<WorkbenchSyncService>.Instance, afterRun);
+
+    [Fact]
+    public async Task RunNow_PassesTheResultsToTheAfterRunHook()
+    {
+        IReadOnlyList<SyncRunResult>? seen = null;
+        var service = ServiceWithHook(() => [Applied], (results, _) => { seen = results; return Task.CompletedTask; });
+
+        await service.RunNowAsync();
+
+        seen.Should().ContainSingle().Which.Should().Be(Applied);
+    }
+
+    [Fact]
+    public async Task RunNow_AHookThatThrows_DoesNotFailTheSync()
+    {
+        var service = ServiceWithHook(() => [Applied], (_, _) => throw new InvalidOperationException("counts failed"));
+
+        var status = await service.RunNowAsync();
+
+        status.State.Should().Be(WorkbenchSyncState.Completed);
+        status.Results.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task RunNow_WhenTheSyncThrows_TheHookIsNotCalled()
+    {
+        var called = false;
+        var service = ServiceWithHook(() => throw new IOException("share unreachable"), (_, _) => { called = true; return Task.CompletedTask; });
+
+        var status = await service.RunNowAsync();
+
+        status.State.Should().Be(WorkbenchSyncState.Failed);
+        called.Should().BeFalse();
+    }
+
     [Fact]
     public async Task RunNow_ADivisionFailed_ReportsFailed()
     {

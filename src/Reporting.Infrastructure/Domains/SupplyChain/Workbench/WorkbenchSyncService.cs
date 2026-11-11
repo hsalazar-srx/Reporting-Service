@@ -25,6 +25,9 @@ public sealed record WorkbenchSyncStatus(
 /// only runs while the IIS worker is alive (the exchange-rate sync's timer was silently dead for
 /// four months in 2026 for that reason).
 ///
+/// After a sync, an optional hook runs with its results (the daily figures for the trend). Its failure never
+/// fails the sync.
+///
 /// Off unless WorkbenchSync:Enabled is true. Only one sync runs at a time.
 /// Pattern: mirrors ExchangeRateSyncService (Timer + SemaphoreSlim + last status).
 /// </summary>
@@ -32,6 +35,7 @@ public sealed class WorkbenchSyncService : IDisposable
 {
     private readonly WorkbenchSyncOptions _options;
     private readonly Func<IReadOnlyList<SyncRunResult>> _runSync;
+    private readonly Func<IReadOnlyList<SyncRunResult>, CancellationToken, Task>? _afterRun;
     private readonly TimeProvider _clock;
     private readonly ILogger<WorkbenchSyncService> _logger;
     private readonly SemaphoreSlim _lock = new(1, 1);
@@ -45,10 +49,12 @@ public sealed class WorkbenchSyncService : IDisposable
         WorkbenchSyncOptions options,
         Func<IReadOnlyList<SyncRunResult>> runSync,
         TimeProvider clock,
-        ILogger<WorkbenchSyncService> logger)
+        ILogger<WorkbenchSyncService> logger,
+        Func<IReadOnlyList<SyncRunResult>, CancellationToken, Task>? afterRun = null)
     {
         _options = options;
         _runSync = runSync;
+        _afterRun = afterRun;
         _clock = clock;
         _logger = logger;
         LastStatus = new WorkbenchSyncStatus(
@@ -102,6 +108,7 @@ public sealed class WorkbenchSyncService : IDisposable
                     ? WorkbenchSyncState.Failed
                     : WorkbenchSyncState.Completed;
                 LastStatus = new WorkbenchSyncStatus(state, startedUtc, results, null);
+                await RunAfterRunAsync(results, ct).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -114,6 +121,23 @@ public sealed class WorkbenchSyncService : IDisposable
         finally
         {
             _lock.Release();
+        }
+    }
+
+    /// <summary>
+    /// The optional work that follows a sync (the daily figures). It is secondary: if it throws, that is logged and
+    /// the sync's own result stands.
+    /// </summary>
+    private async Task RunAfterRunAsync(IReadOnlyList<SyncRunResult> results, CancellationToken ct)
+    {
+        if (_afterRun is null) return;
+        try
+        {
+            await _afterRun(results, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "[WorkbenchSync] The work after the sync failed; the sync itself completed");
         }
     }
 

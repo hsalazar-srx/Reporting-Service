@@ -80,7 +80,7 @@ public sealed class WorkbenchRowsService(
 
     /// <summary>Null = every line. A buyer is limited to their codes, so one with none sees nothing.</summary>
     private static IReadOnlyCollection<string>? OwnerCodesFor(SupplyChainCaller caller) =>
-        SupplyChainPermissions.For(caller.Role).Sees == LineScope.All ? null : caller.BuyerCodes;
+        caller.VisibleBuyerCodes;
 
     private async Task<(IReadOnlyDictionary<PoLineRef, LivePoLine> Found, bool Available)> LookUpAsync(
         IEnumerable<WorkbenchLine> lines, bool refresh, CancellationToken cancellationToken)
