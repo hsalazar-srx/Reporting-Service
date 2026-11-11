@@ -8,9 +8,11 @@ namespace Reporting.Infrastructure.Domains.SupplyChain.MspOutput;
 /// prefix + to date + from date + division + company + optional customer, e.g.
 /// <c>MSP2027050320241103D100.xlsx</c> (MSPModel.php:300).
 ///
-/// The from date is the run date minus two years (MSP looks back two years of MOs), and the
-/// to date is usually six months ahead. A customer name marks an ad-hoc browser run, not the
-/// scheduled daily run.
+/// Both dates are arguments the caller passes to the run (MSPModel.php:34), not fixed in the PHP.
+/// The scheduled D100 file of 10 Nov 2026 has from = run date minus two years and to = run date
+/// plus twelve months; older files were other ranges. Nothing here depends on them: the sync picks
+/// a file by its write date, division and company. A customer name marks an ad-hoc browser run,
+/// not the scheduled daily run.
 /// </summary>
 public sealed partial record MspOutputFileName(
     string Prefix,

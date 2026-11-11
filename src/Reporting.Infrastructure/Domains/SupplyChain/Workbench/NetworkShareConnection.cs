@@ -1,7 +1,7 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 
-namespace Reporting.Infrastructure.Domains.SupplyChain.BuyerView;
+namespace Reporting.Infrastructure.Domains.SupplyChain.Workbench;
 
 /// <summary>
 /// Opens a Windows network connection to a share with explicit credentials, for as long as the

@@ -1,21 +1,21 @@
 using Dapper;
 using FluentAssertions;
 using Microsoft.Data.Sqlite;
-using Reporting.Infrastructure.Domains.SupplyChain.BuyerView;
+using Reporting.Infrastructure.Domains.SupplyChain.Workbench;
 using Reporting.Infrastructure.Domains.SupplyChain.MspOutput;
 
 namespace Reporting.Tests.Domains.SupplyChain;
 
-public sealed class BuyerViewStoreTests : IDisposable
+public sealed class WorkbenchStoreTests : IDisposable
 {
-    private readonly string _path = Path.Combine(Path.GetTempPath(), $"buyerview-{Guid.NewGuid():N}.db");
-    private readonly BuyerViewStore _store;
+    private readonly string _path = Path.Combine(Path.GetTempPath(), $"workbench-{Guid.NewGuid():N}.db");
+    private readonly WorkbenchStore _store;
 
     private static readonly DateTime Started = new(2026, 11, 3, 6, 0, 0, DateTimeKind.Utc);
 
-    public BuyerViewStoreTests()
+    public WorkbenchStoreTests()
     {
-        _store = new BuyerViewStore(_path);
+        _store = new WorkbenchStore(_path);
         _store.EnsureSchema();
     }
 
@@ -66,6 +66,21 @@ public sealed class BuyerViewStoreTests : IDisposable
         connection.ExecuteScalar<long>("SELECT COUNT(*) FROM Line;").Should().Be(1);
         connection.ExecuteScalar<string>("PRAGMA journal_mode;").Should().Be("wal");
         connection.ExecuteScalar<long>("SELECT COUNT(*) FROM SchemaInfo;").Should().Be(1);
+    }
+
+    [Fact]
+    public void EnsureSchema_OlderFileWithoutTheEntryTables_AddsThemAndKeepsLines()
+    {
+        Apply(Mon, Header("9118010"));
+        using (var connection = Connect())
+            connection.Execute("DROP TABLE Category; DROP TABLE BuyerAccount; DROP TABLE DailyCount; DROP TABLE PlannedBuyEntry;");
+
+        _store.EnsureSchema();
+
+        using var after = Connect();
+        after.ExecuteScalar<long>("SELECT COUNT(*) FROM Line;").Should().Be(1);
+        after.Query<string>("SELECT name FROM sqlite_master WHERE type = 'table';")
+            .Should().Contain(["Category", "BuyerAccount", "DailyCount", "PlannedBuyEntry"]);
     }
 
     [Fact]

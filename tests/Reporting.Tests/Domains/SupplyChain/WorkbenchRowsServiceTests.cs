@@ -1,0 +1,516 @@
+using FluentAssertions;
+using Microsoft.Extensions.Logging.Abstractions;
+using Reporting.Infrastructure.Domains.SupplyChain.MspOutput;
+using Reporting.Infrastructure.Domains.SupplyChain.Workbench;
+
+namespace Reporting.Tests.Domains.SupplyChain;
+
+/// <summary>
+/// The Workbench "rows" list: stored MSP lines joined with what MOVEX says now, OK/NG worked out per line,
+/// scoped to the caller, and still usable when MOVEX cannot be reached.
+/// </summary>
+public sealed class WorkbenchRowsServiceTests : IDisposable
+{
+    private const string Division = "D";
+    private static readonly DateTime Now = new(2026, 11, 10, 1, 0, 0, DateTimeKind.Utc);
+    private static readonly DateOnly Today = new(2026, 11, 10);
+
+    private readonly string _path = Path.Combine(Path.GetTempPath(), $"workbench-rows-{Guid.NewGuid():N}.db");
+    private readonly WorkbenchStore _store;
+    private readonly FakeMovex _movex = new();
+
+    public WorkbenchRowsServiceTests()
+    {
+        _store = new WorkbenchStore(_path);
+        _store.EnsureSchema();
+        _store.SeedCategories([("Expediting", null), ("Received", null)]);
+    }
+
+    public void Dispose()
+    {
+        foreach (var file in new[] { _path, _path + "-wal", _path + "-shm" })
+            if (File.Exists(file))
+                File.Delete(file);
+    }
+
+    /// <summary>Stands in for MOVEX: answers from a fixed set, records every request, can be made to fail.</summary>
+    private sealed class FakeMovex : ILivePoLineSource
+    {
+        public Dictionary<PoLineRef, LivePoLine> Data { get; } = new();
+        public List<(string? Company, PoLineRef[] Asked)> Calls { get; } = [];
+        public List<bool> Refreshes { get; } = [];
+        public Exception? Fail { get; set; }
+
+        public Task<IReadOnlyDictionary<PoLineRef, LivePoLine>> GetAsync(
+            string? company, IReadOnlyCollection<PoLineRef> requested, bool refresh = false,
+            CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Calls.Add((company, requested.ToArray()));
+            Refreshes.Add(refresh);
+            if (Fail is not null) throw Fail;
+
+            IReadOnlyDictionary<PoLineRef, LivePoLine> found = requested
+                .Where(Data.ContainsKey).Distinct().ToDictionary(r => r, r => Data[r]);
+            return Task.FromResult(found);
+        }
+
+        public void Holds(string poLine, string status = "35", int confirmed = 20261127, int requested = 20261103)
+        {
+            PoLineRef.TryParse(poLine, out var reference).Should().BeTrue();
+            Data[reference] = new LivePoLine(reference, status, status, confirmed, requested);
+        }
+    }
+
+    private WorkbenchRowsService Service() =>
+        new(_store, _movex, new OkNgPolicy(OkNgPolicyTests.Rules()), "100", NullLogger<WorkbenchRowsService>.Instance);
+
+    private static MspOutputLine Line(string item, string buyer, string? poLine = null, Func<MspOutputLine, MspOutputLine>? change = null)
+    {
+        var line = WorkbenchStoreTests.Component("9118010", item, poLine) with { Buyer = buyer, PoLine = poLine };
+        return change is null ? line : change(line);
+    }
+
+    private void Load(params MspOutputLine[] lines) =>
+        _store.ApplySnapshot(Division, "MSP-20261110.xlsx", Today.ToDateTime(new TimeOnly(5, 50)), Today,
+            lines, Now, Now.AddMinutes(1));
+
+    private static LineQuery Query(Func<LineQuery, LineQuery>? change = null)
+    {
+        var query = new LineQuery(Division, OwnerCodes: null, Sort: LineSort.Item);
+        return change is null ? query : change(query);
+    }
+
+    private static SupplyChainCaller Manager => new(@"SRXGLOBAL\amanager", SupplyChainRole.Manager, []);
+    private static SupplyChainCaller Planner => new(@"SRXGLOBAL\aplanner", SupplyChainRole.Planner, []);
+    private static SupplyChainCaller BuyerOf(params string[] codes) => new(@"SRXGLOBAL\abuyer", SupplyChainRole.Buyer, codes);
+
+    private void Categorise(string item, string category) =>
+        new LineEntryService(_store, OkNgPolicyTests.Rules(), () => Now)
+            .Update(Manager, Division, $"9118010|{item}|1", new EntryUpdate(Category: category))
+            .Status.Should().Be(EntryUpdateStatus.Saved);
+
+    private static WorkbenchRow RowFor(RowsResult result, string item) => result.Rows.Single(r => r.Line.Item == item);
+
+    // ---- Joining what MOVEX says now ----------------------------------------------------------
+
+    [Fact]
+    public async Task Rows_CarryThePoStatus_Eta_AndRequestedDate_FromMovex()
+    {
+        Load(Line("ITEM1", "BUYER1", "5308890.1.1"));
+        _movex.Holds("5308890.1.1", status: "35", confirmed: 20261207, requested: 20261103);
+
+        var row = RowFor(await Service().GetRowsAsync(Manager, Query(), null), "ITEM1");
+
+        row.Live.Should().Be(LiveData.Found);
+        row.PoStatus.Should().Be("35");
+        row.Eta.Should().Be(new DateOnly(2026, 12, 7));
+        row.RequestedDate.Should().Be(new DateOnly(2026, 11, 3));
+    }
+
+    [Fact]
+    public async Task TheSubLineDecidesTheDate_NotJustThePoAndLine()
+    {
+        Load(Line("ITEM1", "BUYER1", "5308890.1.0"), Line("ITEM2", "BUYER1", "5308890.1.2"));
+        _movex.Holds("5308890.1.0", confirmed: 20261127);
+        _movex.Holds("5308890.1.2", confirmed: 20261221);
+
+        var result = await Service().GetRowsAsync(Manager, Query(), null);
+
+        RowFor(result, "ITEM1").Eta.Should().Be(new DateOnly(2026, 11, 27));
+        RowFor(result, "ITEM2").Eta.Should().Be(new DateOnly(2026, 12, 21));
+    }
+
+    [Fact]
+    public async Task MovexIsAskedOnce_ForThePoLinesOnThePageOnly()
+    {
+        Load(Enumerable.Range(1, 5).Select(i => Line($"ITEM{i}", "BUYER1", $"530880{i}.1.0")).ToArray());
+
+        await Service().GetRowsAsync(Manager, Query(q => q with { PageSize = 2 }), null);
+
+        _movex.Calls.Should().HaveCount(1);
+        _movex.Calls[0].Company.Should().Be("100");
+        _movex.Calls[0].Asked.Select(r => r.ToString()).Should().BeEquivalentTo("5308801.1.0", "5308802.1.0");
+    }
+
+    // ---- refresh: the Refresh button asks for the latest MOVEX answer ------------------------
+
+    [Fact]
+    public async Task Rows_AreReadFromTheCache_UnlessARefreshIsAskedFor()
+    {
+        Load(Line("ITEM1", "BUYER1", "5308890.1.1"));
+        _movex.Holds("5308890.1.1");
+
+        await Service().GetRowsAsync(Manager, Query(), null);
+
+        _movex.Refreshes.Should().Equal(false);
+    }
+
+    [Fact]
+    public async Task ARefresh_IsPassedToMovexRead_ForTheListedLines()
+    {
+        Load(Line("ITEM1", "BUYER1", "5308890.1.1"));
+        _movex.Holds("5308890.1.1", confirmed: 20261207);
+
+        var result = await Service().GetRowsAsync(Manager, Query(), null, refresh: true);
+
+        _movex.Refreshes.Should().Equal(true);
+        RowFor(result, "ITEM1").Eta.Should().Be(new DateOnly(2026, 12, 7));
+    }
+
+    [Fact]
+    public async Task ARefresh_WithAnOkNgFilter_IsPassedOnToo()
+    {
+        Load(Line("ITEM1", "BUYER1", "5308890.1.1"));
+        _movex.Holds("5308890.1.1");
+
+        await Service().GetRowsAsync(Manager, Query(), OkNg.Ng, refresh: true);
+
+        _movex.Refreshes.Should().Equal(true);
+    }
+
+    [Fact]
+    public async Task ARefresh_WhenMovexCannotBeRead_StillDegradesToStoredRows()
+    {
+        Load(Line("ITEM1", "BUYER1", "5308890.1.1"));
+        _movex.Fail = new TimeoutException("MOVEX did not answer.");
+
+        var result = await Service().GetRowsAsync(Manager, Query(), null, refresh: true);
+
+        result.LiveAvailable.Should().BeFalse();
+        result.Rows.Should().ContainSingle().Which.Live.Should().Be(LiveData.Unavailable);
+    }
+
+    // ---- cards: the same definition counts a card and lists its lines -----------------------
+
+    private static MspOutputLine NoPo(string item, string buyer) =>
+        Line(item, buyer, change: l => l with { BuyStatus = Cards.NoPoBuyStatus });
+
+    [Fact]
+    public async Task ACard_ListsOnlyItsLines_AndTheTotalCountsOnlyThem()
+    {
+        Load(NoPo("ITEM1", "BUYER1"), NoPo("ITEM2", "BUYER1"), Line("ITEM3", "BUYER1", "5308890.1.1", l => l with { BuyStatus = "OK" }));
+        _movex.Holds("5308890.1.1");
+
+        var result = await Service().GetRowsAsync(Manager, Query(), null, card: Card.NoPo);
+
+        result.Rows.Select(r => r.Line.Item).Should().Equal("ITEM1", "ITEM2");
+        result.Total.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task ACard_IsPagedInMemory_WithTheTotalOfAllPages()
+    {
+        Load(Enumerable.Range(1, 5).Select(i => NoPo($"ITEM{i}", "BUYER1")).ToArray());
+
+        var second = await Service().GetRowsAsync(Manager, Query(q => q with { Page = 2, PageSize = 2 }), null, card: Card.NoPo);
+
+        second.Rows.Select(r => r.Line.Item).Should().Equal("ITEM3", "ITEM4");
+        second.Total.Should().Be(5);
+    }
+
+    [Fact]
+    public async Task ACard_AndAnOkNgFilter_BothApply()
+    {
+        Load(NoPo("ITEM1", "BUYER1"), NoPo("ITEM2", "BUYER1"));
+        Categorise("ITEM2", "Received");   // OK without an ETA
+
+        var ok = await Service().GetRowsAsync(Manager, Query(), OkNg.Ok, card: Card.NoPo);
+
+        ok.Rows.Select(r => r.Line.Item).Should().Equal("ITEM2");
+    }
+
+    [Fact]
+    public async Task TheGoneCard_ListsGoneLines_EvenThoughTheyAreHiddenByDefault()
+    {
+        Load(Line("ITEM1", "BUYER1"), Line("ITEM2", "BUYER1"));
+        var tomorrow = Today.AddDays(1);
+        _store.ApplySnapshot(Division, "MSP-20261111.xlsx", tomorrow.ToDateTime(new TimeOnly(5, 50)), tomorrow,
+            [Line("ITEM1", "BUYER1")], Now.AddDays(1), Now.AddDays(1).AddMinutes(1));
+
+        var gone = await Service().GetRowsAsync(Manager, Query(), null, card: Card.Gone);
+        var normal = await Service().GetRowsAsync(Manager, Query(), null);
+
+        gone.Rows.Select(r => r.Line.Item).Should().Equal("ITEM2");
+        normal.Rows.Select(r => r.Line.Item).Should().Equal("ITEM1");
+    }
+
+    [Fact]
+    public async Task ACardNeedingMovex_WhenMovexIsDown_ListsNothingAndSaysSo()
+    {
+        Load(Line("ITEM1", "BUYER1", "5308890.1.1"));
+        _movex.Fail = new TimeoutException("MOVEX did not answer.");
+
+        var result = await Service().GetRowsAsync(Manager, Query(), null, card: Card.AwaitingConfirmation);
+
+        result.Rows.Should().BeEmpty();
+        result.LiveAvailable.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ACardNotNeedingMovex_StillListsItsLines_WhenMovexIsDown()
+    {
+        Load(Line("ITEM1", "BUYER1", "5308890.1.1", l => l with { BuyStatus = Cards.NoPoBuyStatus }));
+        _movex.Fail = new TimeoutException("MOVEX did not answer.");
+
+        var result = await Service().GetRowsAsync(Manager, Query(), null, card: Card.NoPo);
+
+        // Which lines are in the card does not depend on MOVEX, so they are listed; their live fields are not known.
+        result.Rows.Select(r => r.Line.Item).Should().Equal("ITEM1");
+        result.Rows.Single().Live.Should().Be(LiveData.Unavailable);
+        result.LiveAvailable.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ACard_StaysWithinWhatTheCallerMaySee()
+    {
+        Load(NoPo("ITEM1", "BUYER1"), NoPo("ITEM2", "BUYER2"));
+
+        var result = await Service().GetRowsAsync(BuyerOf("BUYER1"), Query(), null, card: Card.NoPo);
+
+        result.Rows.Select(r => r.Line.Item).Should().Equal("ITEM1");
+    }
+
+    [Fact]
+    public async Task LinesWithNoUsablePoLine_AreNotLookedUp_AndMovexIsNotCalledAtAll()
+    {
+        Load(Line("ITEM1", "BUYER1", poLine: null), Line("ITEM2", "BUYER1", poLine: "5305842.1"), Line("ITEM3", "BUYER1", poLine: "n/a"));
+
+        var result = await Service().GetRowsAsync(Manager, Query(), null);
+
+        _movex.Calls.Should().BeEmpty();
+        result.Rows.Should().OnlyContain(r => r.Live == LiveData.None && r.Eta == null);
+        result.LiveAvailable.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task APoLineMovexDoesNotHold_HasNoEta()
+    {
+        Load(Line("ITEM1", "BUYER1", "9999999.1.0"));
+
+        var row = RowFor(await Service().GetRowsAsync(Manager, Query(), null), "ITEM1");
+
+        row.Live.Should().Be(LiveData.NotInMovex);
+        row.Eta.Should().BeNull();
+        row.PoStatus.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task AtStatus20_TheEtaIsEmpty_EvenWithAConfirmedDate()
+    {
+        Load(Line("ITEM1", "BUYER1", "5309165.1.0"));
+        _movex.Holds("5309165.1.0", status: "20", confirmed: 20261211);
+
+        var row = RowFor(await Service().GetRowsAsync(Manager, Query(), null), "ITEM1");
+
+        row.PoStatus.Should().Be("20");
+        row.Eta.Should().BeNull();
+        row.OkNg.Should().Be(OkNg.Ng);
+    }
+
+    // ---- OK / NG ------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task OkWhenTheEtaIsOnOrBeforeTheMoStart_NgWhenAfter_NgWhenThereIsNoEta()
+    {
+        // The MO starts 2026-11-30.
+        Load(Line("ONTIME", "BUYER1", "5300001.1.0"), Line("LATE", "BUYER1", "5300002.1.0"), Line("NOPO", "BUYER1"));
+        _movex.Holds("5300001.1.0", confirmed: 20261127);
+        _movex.Holds("5300002.1.0", confirmed: 20261205);
+
+        var result = await Service().GetRowsAsync(Manager, Query(), null);
+
+        RowFor(result, "ONTIME").OkNg.Should().Be(OkNg.Ok);
+        RowFor(result, "LATE").OkNg.Should().Be(OkNg.Ng);
+        RowFor(result, "NOPO").OkNg.Should().Be(OkNg.Ng);
+    }
+
+    [Fact]
+    public async Task ReceivedCategory_IsOk_WithoutAnEta()
+    {
+        Load(Line("ITEM1", "BUYER1"));
+        Categorise("ITEM1", "Received");
+
+        RowFor(await Service().GetRowsAsync(Manager, Query(), null), "ITEM1").OkNg.Should().Be(OkNg.Ok);
+    }
+
+    // ---- When MOVEX cannot be reached ---------------------------------------------------------
+
+    [Fact]
+    public async Task WhenMovexFails_TheStoredRowsStillCome_MarkedUnavailable()
+    {
+        Load(Line("ITEM1", "BUYER1", "5300001.1.0"), Line("ITEM2", "BUYER1", "5300002.1.0"));
+        _movex.Fail = new TimeoutException("MOVEX did not answer.");
+
+        var result = await Service().GetRowsAsync(Manager, Query(), null);
+
+        result.LiveAvailable.Should().BeFalse();
+        result.Total.Should().Be(2);
+        result.Rows.Should().OnlyContain(r => r.Live == LiveData.Unavailable && r.Eta == null && r.PoStatus == null);
+    }
+
+    [Fact]
+    public async Task WhenMovexFails_OkNgIsUnknown_NotAGuessedNg()
+    {
+        Load(Line("ITEM1", "BUYER1", "5300001.1.0"));
+        _movex.Fail = new TimeoutException();
+
+        RowFor(await Service().GetRowsAsync(Manager, Query(), null), "ITEM1").OkNg.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task WhenMovexFails_AReceivedLineIsStillOk_BecauseThatNeedsNoEta()
+    {
+        Load(Line("ITEM1", "BUYER1", "5300001.1.0"));
+        Categorise("ITEM1", "Received");
+        _movex.Fail = new TimeoutException();
+
+        RowFor(await Service().GetRowsAsync(Manager, Query(), null), "ITEM1").OkNg.Should().Be(OkNg.Ok);
+    }
+
+    [Fact]
+    public async Task ACancelledRequest_IsNotMistakenForMovexBeingDown()
+    {
+        Load(Line("ITEM1", "BUYER1", "5300001.1.0"));
+        using var cancelled = new CancellationTokenSource();
+        await cancelled.CancelAsync();
+
+        var act = async () => await Service().GetRowsAsync(Manager, Query(), null, cancellationToken: cancelled.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    // ---- Who sees which rows ------------------------------------------------------------------
+
+    [Fact]
+    public async Task ABuyer_SeesOnlyTheirOwnLines()
+    {
+        Load(Line("MINE", "BUYER1"), Line("THEIRS", "BUYER2"));
+
+        var result = await Service().GetRowsAsync(BuyerOf("BUYER1"), Query(), null);
+
+        result.Rows.Select(r => r.Line.Item).Should().Equal("MINE");
+        result.Total.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task ABuyer_CannotWidenTheirView_ByPassingOwnerCodesInTheQuery()
+    {
+        Load(Line("MINE", "BUYER1"), Line("THEIRS", "BUYER2"));
+
+        var result = await Service().GetRowsAsync(BuyerOf("BUYER1"), Query(q => q with { OwnerCodes = null }), null);
+
+        result.Rows.Select(r => r.Line.Item).Should().Equal("MINE");
+    }
+
+    [Fact]
+    public async Task ABuyerWithNoCodes_SeesNothing()
+    {
+        Load(Line("MINE", "BUYER1"));
+
+        (await Service().GetRowsAsync(BuyerOf(), Query(), null)).Rows.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task PlannersAndManagers_SeeEveryLine()
+    {
+        Load(Line("A", "BUYER1"), Line("B", "BUYER2"));
+
+        (await Service().GetRowsAsync(Planner, Query(), null)).Total.Should().Be(2);
+        (await Service().GetRowsAsync(Manager, Query(), null)).Total.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task ABuyer_CausesMovexToBeAskedOnlyAboutTheirOwnPoLines()
+    {
+        Load(Line("MINE", "BUYER1", "5300001.1.0"), Line("THEIRS", "BUYER2", "5300002.1.0"));
+
+        await Service().GetRowsAsync(BuyerOf("BUYER1"), Query(), null);
+
+        _movex.Calls.Single().Asked.Select(r => r.ToString()).Should().Equal("5300001.1.0");
+    }
+
+    // ---- Filtering by OK / NG -----------------------------------------------------------------
+
+    private void LoadMixed()
+    {
+        // Sorted by item: A1 ok, A2 ng, A3 ok, A4 ng, A5 ok. MO starts 2026-11-30.
+        Load(
+            Line("A1", "BUYER1", "5300001.1.0"), Line("A2", "BUYER1", "5300002.1.0"), Line("A3", "BUYER1", "5300003.1.0"),
+            Line("A4", "BUYER1", "5300004.1.0"), Line("A5", "BUYER1", "5300005.1.0"));
+        foreach (var ok in new[] { "5300001.1.0", "5300003.1.0", "5300005.1.0" }) _movex.Holds(ok, confirmed: 20261120);
+        foreach (var ng in new[] { "5300002.1.0", "5300004.1.0" }) _movex.Holds(ng, confirmed: 20261220);
+    }
+
+    [Fact]
+    public async Task FilteringByNg_ReturnsOnlyNgLines_WithTheMatchingTotal()
+    {
+        LoadMixed();
+
+        var result = await Service().GetRowsAsync(Manager, Query(), OkNg.Ng);
+
+        result.Rows.Select(r => r.Line.Item).Should().Equal("A2", "A4");
+        result.Total.Should().Be(2);
+        result.LiveAvailable.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task FilteringByOkNg_ReadsMovexForEveryMatchingLine_NotJustOnePage()
+    {
+        LoadMixed();
+
+        await Service().GetRowsAsync(Manager, Query(q => q with { PageSize = 1 }), OkNg.Ok);
+
+        _movex.Calls.Single().Asked.Should().HaveCount(5);
+    }
+
+    [Fact]
+    public async Task FilteringByOkNg_PagesTheFilteredList_InTheChosenSortOrder()
+    {
+        LoadMixed();
+
+        var first = await Service().GetRowsAsync(Manager, Query(q => q with { Page = 1, PageSize = 2 }), OkNg.Ok);
+        var second = await Service().GetRowsAsync(Manager, Query(q => q with { Page = 2, PageSize = 2 }), OkNg.Ok);
+        var descending = await Service().GetRowsAsync(Manager, Query(q => q with { Descending = true, PageSize = 10 }), OkNg.Ok);
+
+        first.Rows.Select(r => r.Line.Item).Should().Equal("A1", "A3");
+        second.Rows.Select(r => r.Line.Item).Should().Equal("A5");
+        new[] { first.Total, second.Total }.Should().AllBeEquivalentTo(3);
+        descending.Rows.Select(r => r.Line.Item).Should().Equal("A5", "A3", "A1");
+    }
+
+    [Fact]
+    public async Task FilteringByOkNg_KeepsOtherFiltersAndTheRoleScope()
+    {
+        LoadMixed();
+        Load(Line("B1", "BUYER2", "5300009.1.0"));   // replaces the snapshot; A* lines are now gone
+        _movex.Holds("5300009.1.0", confirmed: 20261220);
+
+        var buyer1 = await Service().GetRowsAsync(BuyerOf("BUYER1"), Query(q => q with { IncludeGone = true }), OkNg.Ng);
+        var buyer2 = await Service().GetRowsAsync(BuyerOf("BUYER2"), Query(), OkNg.Ng);
+
+        buyer1.Rows.Select(r => r.Line.Item).Should().Equal("A2", "A4");   // gone lines shown because asked
+        buyer2.Rows.Select(r => r.Line.Item).Should().Equal("B1");
+    }
+
+    [Fact]
+    public async Task FilteringByOkNg_WhenMovexFails_ReturnsNothingAndSaysWhy()
+    {
+        LoadMixed();
+        _movex.Fail = new TimeoutException();
+
+        var result = await Service().GetRowsAsync(Manager, Query(), OkNg.Ng);
+
+        result.Rows.Should().BeEmpty();
+        result.Total.Should().Be(0);
+        result.LiveAvailable.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task WithoutAnOkNgFilter_AllRowsComeBack_WhateverTheirOkNg()
+    {
+        LoadMixed();
+
+        (await Service().GetRowsAsync(Manager, Query(), null)).Rows.Should().HaveCount(5);
+    }
+}

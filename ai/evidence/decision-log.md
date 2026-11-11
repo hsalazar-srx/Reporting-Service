@@ -129,3 +129,32 @@
   on a backed-up path (`E:\data\` is in the server backup, confirmed 2026-11-04) with a nightly copy. The edit API and SM-Portal
   pages follow after purchasing validate the scope (2026-11-04).
 - **Reversibility:** Yes — the module, its settings and its file can be removed without touching reports.
+
+## 2026-11-09: Rename "buyer view" to "Workbench"
+
+- **Date:** 9 November 2026
+- **Context:** The module began as Kar Mei's weekly file for buyers. It is now the shared working list of
+  the Supply Chain module in SM-Portal, read by buyers, planners and managers (planners and managers see
+  every line), and the plan already calls this tab the Workbench. The name no longer described the code.
+- **Decision:** Rename everything called "buyer view" to **Workbench**, in one commit with no behaviour change:
+
+  | Was | Now |
+  |---|---|
+  | `Domains/SupplyChain/BuyerView`, namespace `...SupplyChain.BuyerView` | `Domains/SupplyChain/Workbench`, `...SupplyChain.Workbench` |
+  | `BuyerViewStore`, `BuyerViewSync`, `BuyerViewSyncService`, `BuyerViewController`, `BuyerViewEntriesController` | `WorkbenchStore`, `WorkbenchSync`, `WorkbenchSyncService`, `WorkbenchController`, `WorkbenchEntriesController` |
+  | route `/api/v1/supplychain/buyer-view/...` | `/api/v1/supplychain/workbench/...` |
+  | configuration and secrets section `BuyerViewSync` | `WorkbenchSync` |
+  | error code `BUYER_VIEW_NOT_CONFIGURED` | `WORKBENCH_NOT_CONFIGURED` |
+
+  Kept because they are accurate: the Buyer role, `BuyerAccount`, buyer codes, and the `SupplyChainRules` section.
+- **Why now:** Nothing was deployed. The UAT steps (data folder, secrets-file entry, `appsettings.UAT.json`
+  section, first sync) had not been done, and SM-Portal had no caller yet, so no server configuration, secrets file or
+  client used the old names. Renaming after a UAT deployment would mean coordinated changes to server
+  files, the secrets file and SM-Portal.
+- **Consequences:**
+  - Any server configured under the old names must rename its `BuyerViewSync` section (appsettings and the
+    `secrets.json` block) to `WorkbenchSync`. None was, as of this entry.
+  - Earlier entries in this log, the vault design note (`2026-11-03-supply-chain-buyer-view-design-note.md`)
+    and PR #16 keep the old names; they are a record of what was decided at the time.
+- **Verification:** Full suite 445/445 before and after. `git mv` was used so file history follows.
+- **Reversibility:** Yes, but cheaper the sooner it is done.

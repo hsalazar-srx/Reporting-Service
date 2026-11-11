@@ -3,11 +3,11 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging.Abstractions;
 using Reporting.Api.Controllers;
-using Reporting.Infrastructure.Domains.SupplyChain.BuyerView;
+using Reporting.Infrastructure.Domains.SupplyChain.Workbench;
 
 namespace Reporting.Tests.Domains.SupplyChain;
 
-public sealed class BuyerViewSyncServiceTests
+public sealed class WorkbenchSyncServiceTests
 {
     private static readonly SyncRunResult Applied =
         new("D", "MSP2027050320241103D100.xlsx", SyncRunResult.Applied, null, 6396, 131, 6265, 5, 0);
@@ -16,12 +16,12 @@ public sealed class BuyerViewSyncServiceTests
         new("D", "MSP2027050320241103D100.xlsx", SyncRunResult.Failed, "Refused: 100 rows against 6396");
 
     // CheckIntervalMinutes is large so the timer never fires during a test.
-    private static BuyerViewSyncService Service(bool enabled, Func<IReadOnlyList<SyncRunResult>> run) =>
-        new(new BuyerViewSyncOptions { Enabled = enabled, CheckIntervalMinutes = 600 }, run, TimeProvider.System,
-            NullLogger<BuyerViewSyncService>.Instance);
+    private static WorkbenchSyncService Service(bool enabled, Func<IReadOnlyList<SyncRunResult>> run) =>
+        new(new WorkbenchSyncOptions { Enabled = enabled, CheckIntervalMinutes = 600 }, run, TimeProvider.System,
+            NullLogger<WorkbenchSyncService>.Instance);
 
-    private static BuyerViewController Controller(BuyerViewSyncService service) =>
-        new(service, NullLogger<BuyerViewController>.Instance)
+    private static WorkbenchController Controller(WorkbenchSyncService service) =>
+        new(service, NullLogger<WorkbenchController>.Instance)
         {
             ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { TraceIdentifier = "test-trace" } },
         };
@@ -36,7 +36,7 @@ public sealed class BuyerViewSyncServiceTests
     [InlineData("09:31", false)]
     [InlineData("23:00", false)]
     public void IsInWindow_DefaultWindow(string time, bool expected) =>
-        BuyerViewSyncService.IsInWindow(TimeOnly.Parse(time), "05:45", "09:30").Should().Be(expected);
+        WorkbenchSyncService.IsInWindow(TimeOnly.Parse(time), "05:45", "09:30").Should().Be(expected);
 
     // ── Running ──────────────────────────────────────────────────────────────
 
@@ -48,7 +48,7 @@ public sealed class BuyerViewSyncServiceTests
 
         var status = await service.RunNowAsync();
 
-        status.State.Should().Be(BuyerViewSyncState.Disabled);
+        status.State.Should().Be(WorkbenchSyncState.Disabled);
         ran.Should().BeFalse();
     }
 
@@ -59,9 +59,50 @@ public sealed class BuyerViewSyncServiceTests
 
         var status = await service.RunNowAsync();
 
-        status.State.Should().Be(BuyerViewSyncState.Completed);
+        status.State.Should().Be(WorkbenchSyncState.Completed);
         status.Results.Should().ContainSingle().Which.LinesNew.Should().Be(131);
         service.LastStatus.Should().Be(status);
+    }
+
+    // ── After a sync ─────────────────────────────────────────────────────────
+
+    private static WorkbenchSyncService ServiceWithHook(
+        Func<IReadOnlyList<SyncRunResult>> run, Func<IReadOnlyList<SyncRunResult>, CancellationToken, Task> afterRun) =>
+        new(new WorkbenchSyncOptions { Enabled = true, CheckIntervalMinutes = 600 }, run, TimeProvider.System,
+            NullLogger<WorkbenchSyncService>.Instance, afterRun);
+
+    [Fact]
+    public async Task RunNow_PassesTheResultsToTheAfterRunHook()
+    {
+        IReadOnlyList<SyncRunResult>? seen = null;
+        var service = ServiceWithHook(() => [Applied], (results, _) => { seen = results; return Task.CompletedTask; });
+
+        await service.RunNowAsync();
+
+        seen.Should().ContainSingle().Which.Should().Be(Applied);
+    }
+
+    [Fact]
+    public async Task RunNow_AHookThatThrows_DoesNotFailTheSync()
+    {
+        var service = ServiceWithHook(() => [Applied], (_, _) => throw new InvalidOperationException("counts failed"));
+
+        var status = await service.RunNowAsync();
+
+        status.State.Should().Be(WorkbenchSyncState.Completed);
+        status.Results.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task RunNow_WhenTheSyncThrows_TheHookIsNotCalled()
+    {
+        var called = false;
+        var service = ServiceWithHook(() => throw new IOException("share unreachable"), (_, _) => { called = true; return Task.CompletedTask; });
+
+        var status = await service.RunNowAsync();
+
+        status.State.Should().Be(WorkbenchSyncState.Failed);
+        called.Should().BeFalse();
     }
 
     [Fact]
@@ -69,7 +110,7 @@ public sealed class BuyerViewSyncServiceTests
     {
         var status = await Service(enabled: true, () => [FailedRun]).RunNowAsync();
 
-        status.State.Should().Be(BuyerViewSyncState.Failed);
+        status.State.Should().Be(WorkbenchSyncState.Failed);
     }
 
     [Fact]
@@ -77,7 +118,7 @@ public sealed class BuyerViewSyncServiceTests
     {
         var status = await Service(enabled: true, () => throw new IOException("The network path was not found.")).RunNowAsync();
 
-        status.State.Should().Be(BuyerViewSyncState.Failed);
+        status.State.Should().Be(WorkbenchSyncState.Failed);
         status.Error.Should().Contain("network path");
     }
 
@@ -94,7 +135,7 @@ public sealed class BuyerViewSyncServiceTests
         release.Set();
         await first;
 
-        second.State.Should().Be(BuyerViewSyncState.InProgress);
+        second.State.Should().Be(WorkbenchSyncState.InProgress);
         runs.Should().Be(1);
     }
 

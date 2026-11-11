@@ -1,0 +1,644 @@
+using System.Globalization;
+using Dapper;
+using Microsoft.Data.Sqlite;
+using Reporting.Infrastructure.Domains.SupplyChain.MspOutput;
+
+namespace Reporting.Infrastructure.Domains.SupplyChain.Workbench;
+
+/// <summary>What one sync did to the store.</summary>
+public sealed record SyncRunResult(
+    string Division,
+    string FileName,
+    string Result,
+    string? Message,
+    int RowsRead = 0,
+    int LinesNew = 0,
+    int LinesUpdated = 0,
+    int LinesClosed = 0,
+    int LinesReopened = 0)
+{
+    public const string Applied = "Applied";
+    public const string Skipped = "Skipped";
+    public const string Failed = "Failed";
+}
+
+/// <summary>One buyer's figure for one bucket of a day. Cards are Kind "Card" with the card's name as the bucket.</summary>
+public sealed record DailyCountRow(string Buyer, string Kind, string Bucket, int Count)
+{
+    public const string CardKind = "Card";
+    public const string OpenKind = "Open";
+    public const string OpenBucket = "Lines";
+}
+
+/// <summary>A day's figure for one bucket, summed over the buyers asked about.</summary>
+public sealed record DailyTotal(DateOnly Day, string Kind, string Bucket, int Count);
+
+/// <summary>
+/// The Workbench's own SQLite file: the lines MSP reports (refreshed by each sync), the buyers'
+/// entries against them, a log of every buyer edit, and a record of each sync.
+///
+/// This is the only thing Reporting-Service writes; its sources (MOVEX, DBSRV, the MSP output
+/// folder on SRXAPP03) stay read-only. Only Reporting-Service opens the file.
+///
+/// Lines are keyed by division + <see cref="MspOutputLine.Key"/> (MOVEX identifiers), so buyer
+/// entries survive every sync and can move to Oskar unchanged. Dates are stored as yyyy-MM-dd text.
+/// </summary>
+public sealed class WorkbenchStore(string databasePath, int busyTimeoutSeconds = 5)
+{
+    public const int SchemaVersion = 1;
+
+    private readonly string _connectionString = new SqliteConnectionStringBuilder
+    {
+        DataSource = databasePath,
+        Mode = SqliteOpenMode.ReadWriteCreate,
+        Pooling = false, // release the file between operations so backups and tests can copy or delete it
+        // How long a command waits for another writer's lock before failing with "database is locked".
+        // Microsoft.Data.Sqlite retries on this timeout (default 30 s) and ignores PRAGMA busy_timeout.
+        DefaultTimeout = WaitLimit(busyTimeoutSeconds),
+    }.ToString();
+
+    /// <summary>
+    /// A lock wait of 0 would mean "wait forever" to ADO.NET, so a misread setting could freeze every save;
+    /// at least one second is required.
+    /// </summary>
+    private static int WaitLimit(int seconds) =>
+        seconds >= 1
+            ? seconds
+            : throw new ArgumentOutOfRangeException("busyTimeoutSeconds", seconds,
+                "The lock wait limit must be at least 1 second; 0 would wait forever.");
+
+    private SqliteConnection Open()
+    {
+        var connection = new SqliteConnection(_connectionString);
+        connection.Open();
+        return connection;
+    }
+
+    /// <summary>Creates the tables if they don't exist and switches the file to WAL mode. Safe to call every start.</summary>
+    public void EnsureSchema()
+    {
+        using var connection = Open();
+        connection.Execute("PRAGMA journal_mode = WAL;");
+        connection.Execute("""
+            CREATE TABLE IF NOT EXISTS SchemaInfo (Version INTEGER NOT NULL);
+
+            CREATE TABLE IF NOT EXISTS SyncRun (
+                Id            INTEGER PRIMARY KEY AUTOINCREMENT,
+                Division      TEXT NOT NULL,
+                FileName      TEXT NOT NULL,
+                FileWrittenAt TEXT NOT NULL,
+                RunDate       TEXT NOT NULL,
+                StartedUtc    TEXT NOT NULL,
+                FinishedUtc   TEXT NOT NULL,
+                Result        TEXT NOT NULL,
+                Message       TEXT,
+                RowsRead      INTEGER NOT NULL,
+                LinesNew      INTEGER NOT NULL,
+                LinesUpdated  INTEGER NOT NULL,
+                LinesClosed   INTEGER NOT NULL,
+                LinesReopened INTEGER NOT NULL);
+
+            CREATE TABLE IF NOT EXISTS Line (
+                Division         TEXT NOT NULL,
+                LineKey          TEXT NOT NULL,
+                IsMoHeader       INTEGER NOT NULL,
+                MoOrder          TEXT NOT NULL,
+                Occurrence       INTEGER NOT NULL,
+                MoStartDate      TEXT,
+                Item             TEXT NOT NULL,
+                OrderNo          TEXT,
+                Status           TEXT,
+                ReqQty           REAL,
+                QtyShort         REAL,
+                RefOrder         TEXT,
+                PlannedDate      TEXT,
+                EnteredDate      TEXT,
+                MatDue           TEXT,
+                Supplier         TEXT,
+                Description      TEXT,
+                Buyer            TEXT,
+                Customer         TEXT,
+                BuyStatus        TEXT,
+                Type             TEXT,
+                CustomerSupplied TEXT,
+                LeadTimeDays     INTEGER,
+                PoLine           TEXT,
+                MpnPrime         TEXT,
+                MfrPrime         TEXT,
+                MpnAlternative   TEXT,
+                FirstSeenDate    TEXT NOT NULL,
+                LastSeenDate     TEXT NOT NULL,
+                LastSyncRunId    INTEGER NOT NULL,
+                ClosedDate       TEXT,
+                PRIMARY KEY (Division, LineKey));
+
+            CREATE INDEX IF NOT EXISTS IX_Line_Buyer ON Line (Division, Buyer, ClosedDate);
+
+            CREATE TABLE IF NOT EXISTS LineEntry (
+                Division      TEXT NOT NULL,
+                LineKey       TEXT NOT NULL,
+                Category      TEXT,
+                Details       TEXT,
+                PlannersNotes TEXT,
+                UpdatedBy     TEXT NOT NULL,
+                UpdatedUtc    TEXT NOT NULL,
+                PRIMARY KEY (Division, LineKey));
+
+            CREATE TABLE IF NOT EXISTS EntryChange (
+                Id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                Division   TEXT NOT NULL,
+                LineKey    TEXT NOT NULL,
+                Field      TEXT NOT NULL,
+                OldValue   TEXT,
+                NewValue   TEXT,
+                ChangedBy  TEXT NOT NULL,
+                ChangedUtc TEXT NOT NULL);
+
+            CREATE INDEX IF NOT EXISTS IX_EntryChange_Line ON EntryChange (Division, LineKey);
+
+            -- The menu buyers choose a Category from. Retired entries stay so old values remain readable.
+            CREATE TABLE IF NOT EXISTS Category (
+                Name      TEXT NOT NULL COLLATE NOCASE PRIMARY KEY,
+                SortOrder INTEGER NOT NULL,
+                Example   TEXT,
+                IsActive  INTEGER NOT NULL DEFAULT 1);
+
+            -- Exceptions to "the Windows account name is the MOVEX buyer code" (people who cover several codes).
+            CREATE TABLE IF NOT EXISTS BuyerAccount (
+                WindowsUser TEXT NOT NULL,
+                BuyerCode   TEXT NOT NULL,
+                PRIMARY KEY (WindowsUser, BuyerCode));
+
+            -- One row per day, buyer and bucket, written at each sync; feeds the dashboard trend.
+            CREATE TABLE IF NOT EXISTS DailyCount (
+                CountDate TEXT NOT NULL,
+                Division  TEXT NOT NULL,
+                Buyer     TEXT NOT NULL,
+                Kind      TEXT NOT NULL,
+                Bucket    TEXT NOT NULL,
+                Count     INTEGER NOT NULL,
+                PRIMARY KEY (CountDate, Division, Buyer, Kind, Bucket));
+
+            -- Notes against a PPW planned buy, kept per warehouse + item so they survive renumbering.
+            CREATE TABLE IF NOT EXISTS PlannedBuyEntry (
+                Warehouse     TEXT NOT NULL,
+                Item          TEXT NOT NULL,
+                Category      TEXT,
+                Details       TEXT,
+                PlannersNotes TEXT,
+                UpdatedBy     TEXT NOT NULL,
+                UpdatedUtc    TEXT NOT NULL,
+                PRIMARY KEY (Warehouse, Item));
+            """);
+
+        var version = connection.ExecuteScalar<int?>("SELECT MAX(Version) FROM SchemaInfo;");
+        if (version is null)
+            connection.Execute("INSERT INTO SchemaInfo (Version) VALUES (@SchemaVersion);", new { SchemaVersion });
+        else if (version > SchemaVersion)
+            throw new InvalidOperationException(
+                $"Workbench database {databasePath} is schema version {version}; this build knows only up to {SchemaVersion}.");
+    }
+
+    // ---- Reading lines -------------------------------------------------------------------------
+
+    /// <summary>
+    /// One page of stored lines with their entries, for the Workbench list. Month-order header rows are never
+    /// returned. Every filter value is a bound parameter and the sort is chosen from <see cref="LineSort"/>.
+    /// </summary>
+    public LinePage QueryLines(LineQuery query) => ReadLines(query, paged: true);
+
+    /// <summary>
+    /// Every line matching the query's scope and filters, in its sort order, ignoring its page. For the views
+    /// that depend on live MOVEX data (OK/NG), which can only be filtered once the whole set is known.
+    /// A Division holds about 10,000 open lines, so this is bounded.
+    /// </summary>
+    public LinePage QueryAllLines(LineQuery query) => ReadLines(query, paged: false);
+
+    private LinePage ReadLines(LineQuery query, bool paged)
+    {
+        var parameters = new DynamicParameters();
+        parameters.Add("division", query.Division);
+
+        var where = new List<string> { "l.Division = @division", "l.IsMoHeader = 0" };
+
+        if (query.OwnerCodes is not null)
+        {
+            var codes = query.OwnerCodes.Select(c => c.Trim().ToUpperInvariant()).Where(c => c.Length > 0).Distinct().ToList();
+            if (codes.Count == 0) return new LinePage([], 0);
+            where.Add("UPPER(TRIM(l.Buyer)) IN @ownerCodes");
+            parameters.Add("ownerCodes", codes);
+        }
+
+        if (!string.IsNullOrWhiteSpace(query.Buyer))
+        {
+            where.Add("UPPER(TRIM(l.Buyer)) = @buyer");
+            parameters.Add("buyer", query.Buyer.Trim().ToUpperInvariant());
+        }
+        if (!string.IsNullOrWhiteSpace(query.Type))
+        {
+            where.Add("l.Type = @type COLLATE NOCASE");
+            parameters.Add("type", query.Type.Trim());
+        }
+        if (!string.IsNullOrWhiteSpace(query.Category))
+        {
+            where.Add("e.Category = @category COLLATE NOCASE");
+            parameters.Add("category", query.Category.Trim());
+        }
+        if (!string.IsNullOrWhiteSpace(query.Search))
+        {
+            // % and _ are ordinary characters in a part number, so they are escaped rather than treated as wildcards.
+            var text = query.Search.Trim().Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_");
+            where.Add("(" + string.Join(" OR ", SearchColumns.Select(column => $"l.{column} LIKE @search ESCAPE '\\'")) + ")");
+            parameters.Add("search", $"%{text}%");
+        }
+        if (!query.IncludeGone)
+            where.Add("l.ClosedDate IS NULL");
+
+        var from = """
+            FROM Line l
+            LEFT JOIN LineEntry e ON e.Division = l.Division AND e.LineKey = l.LineKey
+            """;
+        var filter = string.Join(" AND ", where);
+
+        // Ties are broken by the key, so a row can neither repeat nor vanish between two pages.
+        var order = $"{SortColumn(query.Sort)} {(query.Descending ? "DESC" : "ASC")}, l.LineKey ASC";
+        // SQLite reads a negative LIMIT as "no limit".
+        parameters.Add("size", paged ? query.EffectivePageSize : -1);
+        parameters.Add("offset", paged ? (query.EffectivePage - 1) * query.EffectivePageSize : 0);
+
+        using var connection = Open();
+        var total = connection.ExecuteScalar<int>($"SELECT COUNT(*) {from} WHERE {filter};", parameters);
+        var rows = connection.Query<StoredLineRow>($"""
+            SELECT l.LineKey, l.MoOrder, l.MoStartDate, l.Item, l.Description, l.Supplier, l.Customer, l.Buyer,
+                   l.Type, l.Status, l.BuyStatus, l.ReqQty, l.QtyShort, l.PlannedDate, l.PoLine, l.ClosedDate,
+                   e.Category, e.Details, e.PlannersNotes, e.UpdatedBy, e.UpdatedUtc
+            {from}
+            WHERE {filter}
+            ORDER BY {order}
+            LIMIT @size OFFSET @offset;
+            """, parameters);
+
+        return new LinePage(rows.Select(r => r.ToLine()).ToList(), total);
+    }
+
+    /// <summary>The Line columns a search box looks in. Fixed names, never caller text.</summary>
+    private static readonly string[] SearchColumns = ["Item", "MoOrder", "Description", "Supplier", "Customer", "PoLine"];
+
+    private static string SortColumn(LineSort sort) => sort switch
+    {
+        LineSort.MoStartDate => "l.MoStartDate",
+        LineSort.Item => "l.Item COLLATE NOCASE",
+        LineSort.Buyer => "l.Buyer COLLATE NOCASE",
+        LineSort.Supplier => "l.Supplier COLLATE NOCASE",
+        LineSort.Customer => "l.Customer COLLATE NOCASE",
+        LineSort.Type => "l.Type COLLATE NOCASE",
+        LineSort.Status => "l.Status COLLATE NOCASE",
+        LineSort.PlannedDate => "l.PlannedDate",
+        LineSort.Category => "e.Category COLLATE NOCASE",
+        LineSort.Updated => "e.UpdatedUtc",
+        _ => throw new ArgumentOutOfRangeException(nameof(sort), sort, "Unknown sort column."),
+    };
+
+    /// <summary>A joined Line + LineEntry row as SQLite returns it: dates as text, quantities as REAL.</summary>
+    private sealed class StoredLineRow
+    {
+        public string LineKey { get; set; } = "";
+        public string MoOrder { get; set; } = "";
+        public string? MoStartDate { get; set; }
+        public string Item { get; set; } = "";
+        public string? Description { get; set; }
+        public string? Supplier { get; set; }
+        public string? Customer { get; set; }
+        public string? Buyer { get; set; }
+        public string? Type { get; set; }
+        public string? Status { get; set; }
+        public string? BuyStatus { get; set; }
+        public double? ReqQty { get; set; }
+        public double? QtyShort { get; set; }
+        public string? PlannedDate { get; set; }
+        public string? PoLine { get; set; }
+        public string? ClosedDate { get; set; }
+        public string? Category { get; set; }
+        public string? Details { get; set; }
+        public string? PlannersNotes { get; set; }
+        public string? UpdatedBy { get; set; }
+        public string? UpdatedUtc { get; set; }
+
+        public WorkbenchLine ToLine() => new(
+            LineKey, MoOrder, ParseDay(MoStartDate), Item, Description, Supplier, Customer, Buyer, Type, Status, BuyStatus,
+            ReqQty is null ? null : (decimal)ReqQty, QtyShort is null ? null : (decimal)QtyShort,
+            ParseDay(PlannedDate), PoLine, ParseDay(ClosedDate),
+            new LineEntryRecord(Category, Details, PlannersNotes, UpdatedBy, UpdatedUtc));
+
+        private static DateOnly? ParseDay(string? text) =>
+            text is null ? null : DateOnly.ParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture);
+    }
+
+    // ---- Line entries --------------------------------------------------------------------------
+
+    /// <summary>
+    /// Starts a write transaction over one line's entry. It takes the write lock straight away, so the
+    /// checks made before saving cannot be overtaken by another writer. Dispose it; commit to keep the changes.
+    /// </summary>
+    public EntryTransaction BeginEntryTransaction(string division, string lineKey)
+    {
+        var connection = Open();
+        try
+        {
+            return new EntryTransaction(connection, connection.BeginTransaction(deferred: false), division, lineKey);
+        }
+        catch
+        {
+            connection.Dispose();
+            throw;
+        }
+    }
+
+    // ---- Category menu -------------------------------------------------------------------------
+
+    /// <summary>Fills an empty menu. Does nothing once it has any entry, so managers' changes survive a restart.</summary>
+    public void SeedCategories(IEnumerable<(string Name, string? Example)> entries)
+    {
+        using var connection = Open();
+        using var transaction = connection.BeginTransaction();
+        if (connection.ExecuteScalar<long>("SELECT COUNT(*) FROM Category;", transaction: transaction) > 0) return;
+
+        var order = 0;
+        connection.Execute(
+            "INSERT INTO Category (Name, SortOrder, Example, IsActive) VALUES (@Name, @SortOrder, @Example, 1);",
+            entries.Select(e => new { Name = e.Name.Trim(), SortOrder = ++order, e.Example }),
+            transaction);
+        transaction.Commit();
+    }
+
+    /// <summary>The menu in order. Retired entries are left out unless asked for.</summary>
+    public IReadOnlyList<CategoryEntry> GetCategories(bool includeRetired = false)
+    {
+        using var connection = Open();
+        return connection
+            .Query<(string Name, string? Example, long IsActive)>(
+                "SELECT Name, Example, IsActive FROM Category WHERE IsActive = 1 OR @includeRetired = 1 ORDER BY SortOrder;",
+                new { includeRetired = includeRetired ? 1 : 0 })
+            .Select(c => new CategoryEntry(c.Name, c.Example, c.IsActive == 1))
+            .ToList();
+    }
+
+    /// <summary>Adds an entry at the end of the menu. False if the name is already there, whatever its case.</summary>
+    public bool AddCategory(string name, string? example)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+            throw new ArgumentException("A category needs a name.", nameof(name));
+
+        using var connection = Open();
+        return connection.Execute("""
+            INSERT OR IGNORE INTO Category (Name, SortOrder, Example, IsActive)
+            SELECT @name, COALESCE(MAX(SortOrder), 0) + 1, @example, 1 FROM Category;
+            """, new { name = name.Trim(), example }) > 0;
+    }
+
+    /// <summary>
+    /// Takes an entry off the menu. It stays in the table so lines already using it still read correctly.
+    /// False if there is no such entry.
+    /// </summary>
+    public bool RetireCategory(string name)
+    {
+        using var connection = Open();
+        return connection.Execute("UPDATE Category SET IsActive = 0 WHERE Name = @name;", new { name = name.Trim() }) > 0;
+    }
+
+    /// <summary>The menu's own spelling of an active entry, or null if the name isn't on the menu (or was retired).</summary>
+    public string? CanonicalCategory(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return null;
+        using var connection = Open();
+        return connection.ExecuteScalar<string?>(
+            "SELECT Name FROM Category WHERE Name = @name AND IsActive = 1;", new { name = name.Trim() });
+    }
+
+    // ---- Buyer accounts ------------------------------------------------------------------------
+
+    /// <summary>"SRXGLOBAL\name" or "name@domain" → "NAME", the form MOVEX buyer codes and the BuyerAccount table use.</summary>
+    public static string NormaliseUser(string user)
+    {
+        var name = user.Trim();
+        var slash = name.LastIndexOf('\\');
+        if (slash >= 0) name = name[(slash + 1)..];
+        var at = name.IndexOf('@');
+        if (at >= 0) name = name[..at];
+        return name.Trim().ToUpperInvariant();
+    }
+
+    /// <summary>
+    /// The MOVEX buyer codes this account owns. If an override exists for the person it lists every code
+    /// they own (and replaces the name match, so an AD name can't collide with someone else's MOVEX code);
+    /// otherwise the account name itself is the code.
+    /// </summary>
+    public IReadOnlyList<string> BuyerCodesFor(string user)
+    {
+        var account = NormaliseUser(user);
+        using var connection = Open();
+        var codes = connection
+            .Query<string>("SELECT BuyerCode FROM BuyerAccount WHERE WindowsUser = @account ORDER BY BuyerCode;", new { account })
+            .ToList();
+        return codes.Count > 0 ? codes : [account];
+    }
+
+    /// <summary>Sets the codes a person owns, replacing any earlier ones. An empty list removes the override.</summary>
+    public void SetBuyerCodes(string user, IEnumerable<string> buyerCodes)
+    {
+        var account = NormaliseUser(user);
+        var codes = buyerCodes.Select(c => c.Trim().ToUpperInvariant()).Where(c => c.Length > 0).Distinct().ToList();
+
+        using var connection = Open();
+        using var transaction = connection.BeginTransaction();
+        connection.Execute("DELETE FROM BuyerAccount WHERE WindowsUser = @account;", new { account }, transaction);
+        connection.Execute(
+            "INSERT INTO BuyerAccount (WindowsUser, BuyerCode) VALUES (@account, @code);",
+            codes.Select(code => new { account, code }), transaction);
+        transaction.Commit();
+    }
+
+    /// <summary>True when this exact file (name and write time) has already been applied.</summary>
+    public bool WasApplied(string fileName, DateTime fileWrittenAt)
+    {
+        using var connection = Open();
+        return connection.ExecuteScalar<long>(
+            "SELECT COUNT(*) FROM SyncRun WHERE FileName = @fileName AND FileWrittenAt = @written AND Result = 'Applied';",
+            new { fileName, written = Stamp(fileWrittenAt) }) > 0;
+    }
+
+    /// <summary>Rows read by the division's last applied sync, or null if it has never synced.</summary>
+    public int? LastAppliedRowCount(string division)
+    {
+        using var connection = Open();
+        return connection.ExecuteScalar<int?>(
+            "SELECT RowsRead FROM SyncRun WHERE Division = @division AND Result = 'Applied' ORDER BY Id DESC LIMIT 1;",
+            new { division });
+    }
+
+    /// <summary>Records a sync that didn't change any line (skipped or failed).</summary>
+    public void RecordRun(SyncRunResult result, DateTime fileWrittenAt, DateOnly runDate, DateTime startedUtc, DateTime finishedUtc)
+    {
+        using var connection = Open();
+        InsertRun(connection, null, result, fileWrittenAt, runDate, startedUtc, finishedUtc);
+    }
+
+    /// <summary>
+    /// Applies one day's MSP file to the division's lines, in one transaction:
+    /// new keys are added, existing ones refreshed (and reopened if they had closed), and open
+    /// lines missing from the file are closed on <paramref name="runDate"/>. Buyer entries are
+    /// never touched.
+    /// </summary>
+    public SyncRunResult ApplySnapshot(
+        string division, string fileName, DateTime fileWrittenAt, DateOnly runDate,
+        IReadOnlyList<MspOutputLine> lines, DateTime startedUtc, DateTime finishedUtc)
+    {
+        using var connection = Open();
+        using var transaction = connection.BeginTransaction();
+
+        var existing = connection
+            .Query<(string LineKey, string? ClosedDate)>(
+                "SELECT LineKey, ClosedDate FROM Line WHERE Division = @division;", new { division }, transaction)
+            .ToDictionary(x => x.LineKey, x => x.ClosedDate);
+
+        var inFile = lines.Select(l => l.Key).ToHashSet(StringComparer.Ordinal);
+        var linesNew = lines.Count(l => !existing.ContainsKey(l.Key));
+        var linesReopened = lines.Count(l => existing.TryGetValue(l.Key, out var closed) && closed is not null);
+        var linesUpdated = lines.Count - linesNew;
+        var toClose = existing.Where(e => e.Value is null && !inFile.Contains(e.Key)).Select(e => e.Key).ToList();
+
+        var result = new SyncRunResult(division, fileName, SyncRunResult.Applied, null,
+            lines.Count, linesNew, linesUpdated, toClose.Count, linesReopened);
+        var runId = InsertRun(connection, transaction, result, fileWrittenAt, runDate, startedUtc, finishedUtc);
+        var day = Day(runDate);
+
+        connection.Execute("""
+            INSERT INTO Line (Division, LineKey, IsMoHeader, MoOrder, Occurrence, MoStartDate, Item, OrderNo, Status,
+                ReqQty, QtyShort, RefOrder, PlannedDate, EnteredDate, MatDue, Supplier, Description, Buyer, Customer,
+                BuyStatus, Type, CustomerSupplied, LeadTimeDays, PoLine, MpnPrime, MfrPrime, MpnAlternative,
+                FirstSeenDate, LastSeenDate, LastSyncRunId, ClosedDate)
+            VALUES (@Division, @LineKey, @IsMoHeader, @MoOrder, @Occurrence, @MoStartDate, @Item, @OrderNo, @Status,
+                @ReqQty, @QtyShort, @RefOrder, @PlannedDate, @EnteredDate, @MatDue, @Supplier, @Description, @Buyer, @Customer,
+                @BuyStatus, @Type, @CustomerSupplied, @LeadTimeDays, @PoLine, @MpnPrime, @MfrPrime, @MpnAlternative,
+                @Day, @Day, @RunId, NULL)
+            ON CONFLICT (Division, LineKey) DO UPDATE SET
+                IsMoHeader = excluded.IsMoHeader, MoOrder = excluded.MoOrder, Occurrence = excluded.Occurrence,
+                MoStartDate = excluded.MoStartDate, Item = excluded.Item, OrderNo = excluded.OrderNo,
+                Status = excluded.Status, ReqQty = excluded.ReqQty, QtyShort = excluded.QtyShort,
+                RefOrder = excluded.RefOrder, PlannedDate = excluded.PlannedDate, EnteredDate = excluded.EnteredDate,
+                MatDue = excluded.MatDue, Supplier = excluded.Supplier, Description = excluded.Description,
+                Buyer = excluded.Buyer, Customer = excluded.Customer, BuyStatus = excluded.BuyStatus,
+                Type = excluded.Type, CustomerSupplied = excluded.CustomerSupplied,
+                LeadTimeDays = excluded.LeadTimeDays, PoLine = excluded.PoLine, MpnPrime = excluded.MpnPrime,
+                MfrPrime = excluded.MfrPrime, MpnAlternative = excluded.MpnAlternative,
+                LastSeenDate = excluded.LastSeenDate, LastSyncRunId = excluded.LastSyncRunId, ClosedDate = NULL;
+            """,
+            lines.Select(l => new
+            {
+                Division = division, LineKey = l.Key, IsMoHeader = l.IsMoHeader ? 1 : 0, l.MoOrder, l.Occurrence,
+                MoStartDate = Day(l.MoStartDate), l.Item, OrderNo = l.Order, l.Status,
+                ReqQty = (double?)l.ReqQty, QtyShort = (double?)l.QtyShort, l.RefOrder,
+                PlannedDate = Day(l.PlannedDate), EnteredDate = Day(l.EnteredDate), MatDue = Day(l.MatDue),
+                l.Supplier, l.Description, l.Buyer, l.Customer, l.BuyStatus, l.Type, l.CustomerSupplied,
+                l.LeadTimeDays, l.PoLine, l.MpnPrime, l.MfrPrime, l.MpnAlternative, Day = day, RunId = runId,
+            }),
+            transaction);
+
+        connection.Execute(
+            "UPDATE Line SET ClosedDate = @Day WHERE Division = @Division AND LineKey = @LineKey;",
+            toClose.Select(key => new { Day = day, Division = division, LineKey = key }),
+            transaction);
+
+        transaction.Commit();
+        return result;
+    }
+
+    private static long InsertRun(SqliteConnection connection, SqliteTransaction? transaction, SyncRunResult result,
+        DateTime fileWrittenAt, DateOnly runDate, DateTime startedUtc, DateTime finishedUtc) =>
+        connection.ExecuteScalar<long>("""
+            INSERT INTO SyncRun (Division, FileName, FileWrittenAt, RunDate, StartedUtc, FinishedUtc, Result, Message,
+                RowsRead, LinesNew, LinesUpdated, LinesClosed, LinesReopened)
+            VALUES (@Division, @FileName, @FileWrittenAt, @RunDate, @StartedUtc, @FinishedUtc, @Result, @Message,
+                @RowsRead, @LinesNew, @LinesUpdated, @LinesClosed, @LinesReopened);
+            SELECT last_insert_rowid();
+            """,
+            new
+            {
+                result.Division, result.FileName, FileWrittenAt = Stamp(fileWrittenAt), RunDate = Day(runDate),
+                StartedUtc = Stamp(startedUtc), FinishedUtc = Stamp(finishedUtc), result.Result, result.Message,
+                result.RowsRead, result.LinesNew, result.LinesUpdated, result.LinesClosed, result.LinesReopened,
+            },
+            transaction);
+
+    // ---- Daily counts ----------------------------------------------------------------------------
+
+    /// <summary>
+    /// Replaces a day's figures for a division (all its buyers and buckets) in one transaction, so a second sync
+    /// the same day overwrites the first rather than adding to it.
+    /// </summary>
+    public void ReplaceDailyCounts(DateOnly day, string division, IReadOnlyCollection<DailyCountRow> rows)
+    {
+        using var connection = Open();
+        using var transaction = connection.BeginTransaction();
+        var date = Day(day);
+        connection.Execute("DELETE FROM DailyCount WHERE CountDate = @date AND Division = @division;",
+            new { date, division }, transaction);
+        connection.Execute("""
+            INSERT INTO DailyCount (CountDate, Division, Buyer, Kind, Bucket, Count)
+            VALUES (@date, @division, @Buyer, @Kind, @Bucket, @Count);
+            """,
+            rows.Select(r => new { date, division, r.Buyer, r.Kind, r.Bucket, r.Count }), transaction);
+        transaction.Commit();
+    }
+
+    /// <summary>
+    /// Whether a day's figures include the cards that need MOVEX (the NG card is the marker). A day written while
+    /// MOVEX was down has no such rows, so a later check knows to try again.
+    /// </summary>
+    public bool HasLiveDailyCounts(DateOnly day, string division)
+    {
+        using var connection = Open();
+        return connection.ExecuteScalar<long>("""
+            SELECT COUNT(*) FROM DailyCount
+             WHERE CountDate = @date AND Division = @division AND Kind = @kind AND Bucket = @bucket;
+            """, new { date = Day(day), division, kind = DailyCountRow.CardKind, bucket = nameof(Card.Ng) }) > 0;
+    }
+
+    /// <summary>
+    /// The figures of each day from <paramref name="from"/> to <paramref name="to"/> (inclusive), oldest first,
+    /// summed over buyers. <paramref name="buyers"/> limits the sum to those buyer codes (null = every buyer).
+    /// </summary>
+    public IReadOnlyList<DailyTotal> ReadDailyCounts(
+        string division, DateOnly from, DateOnly to, IReadOnlyCollection<string>? buyers)
+    {
+        var parameters = new DynamicParameters();
+        parameters.Add("division", division);
+        parameters.Add("from", Day(from));
+        parameters.Add("to", Day(to));
+
+        var buyerFilter = string.Empty;
+        if (buyers is not null)
+        {
+            var codes = buyers.Select(c => c.Trim().ToUpperInvariant()).Where(c => c.Length > 0).Distinct().ToList();
+            if (codes.Count == 0) return [];
+            buyerFilter = "AND UPPER(TRIM(Buyer)) IN @buyers";
+            parameters.Add("buyers", codes);
+        }
+
+        using var connection = Open();
+        return connection.Query<(string CountDate, string Kind, string Bucket, long Total)>($"""
+            SELECT CountDate, Kind, Bucket, SUM(Count) AS Total
+              FROM DailyCount
+             WHERE Division = @division AND CountDate BETWEEN @from AND @to {buyerFilter}
+             GROUP BY CountDate, Kind, Bucket
+             ORDER BY CountDate, Kind, Bucket;
+            """, parameters)
+            .Select(r => new DailyTotal(DateOnly.ParseExact(r.CountDate, "yyyy-MM-dd", CultureInfo.InvariantCulture),
+                r.Kind, r.Bucket, (int)r.Total))
+            .ToList();
+    }
+
+    private static string? Day(DateOnly? date) => date?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+    internal static string Stamp(DateTime time) => time.ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture);
+}
