@@ -4,7 +4,7 @@
 
 .DESCRIPTION
     Replaces the insecure practice of storing secrets in web.config environment variables.
-    Creates C:\ProgramData\SRX\Reporting\secrets.json with NTFS ACLs that restrict
+    Creates C:\ProgramData\Scanfil\Reporting\secrets.json with NTFS ACLs that restrict
     read access to the IIS app pool identity only.
 
     The secrets file is stored OUTSIDE the deployment folder so it survives redeployments
@@ -14,15 +14,15 @@
     Program.cs and replace it with AddAzureKeyVault(). The secrets file can then be deleted.
 
 .PARAMETER AppPoolName
-    IIS application pool name. Default: ReportingService
+    IIS application pool name. Default: ReportingAPI
 
 .PARAMETER SecretsPath
     Full path where secrets.json will be created.
-    Default: C:\ProgramData\SRX\Reporting\secrets.json
+    Default: C:\ProgramData\Scanfil\Reporting\secrets.json
 
 .EXAMPLE
     .\Setup-ServerSecrets.ps1
-    .\Setup-ServerSecrets.ps1 -AppPoolName "ReportingService" -SecretsPath "C:\ProgramData\SRX\Reporting\secrets.json"
+    .\Setup-ServerSecrets.ps1 -AppPoolName "ReportingAPI" -SecretsPath "C:\ProgramData\Scanfil\Reporting\secrets.json"
 
 .NOTES
     Run as Administrator on SRXWEBAPP1.
@@ -30,14 +30,14 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$AppPoolName = "ReportingService",
-    [string]$SecretsPath = "C:\ProgramData\SRX\Reporting\secrets.json"
+    [string]$AppPoolName = "ReportingAPI",
+    [string]$SecretsPath = "C:\ProgramData\Scanfil\Reporting\secrets.json"
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
-# ── Require admin ──────────────────────────────────────────────────────────────
+# --- Require admin ------------------------------------------------------------
 if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
         [Security.Principal.WindowsBuiltInRole]::Administrator)) {
     Write-Error "This script must be run as Administrator."
@@ -45,12 +45,12 @@ if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdenti
 }
 
 Write-Host ""
-Write-Host "=== Reporting Service — Server Secrets Setup ===" -ForegroundColor Cyan
+Write-Host "=== Reporting Service - Server Secrets Setup ===" -ForegroundColor Cyan
 Write-Host "Secrets file: $SecretsPath"
 Write-Host "App pool:     $AppPoolName"
 Write-Host ""
 
-# ── 1. Create directory ────────────────────────────────────────────────────────
+# --- 1. Create directory ------------------------------------------------------
 $dir = Split-Path $SecretsPath -Parent
 if (-not (Test-Path $dir)) {
     New-Item -ItemType Directory -Path $dir -Force | Out-Null
@@ -59,7 +59,7 @@ if (-not (Test-Path $dir)) {
     Write-Host "[OK] Directory exists:  $dir" -ForegroundColor DarkGreen
 }
 
-# ── 2. Prompt for secrets ──────────────────────────────────────────────────────
+# --- 2. Prompt for secrets ----------------------------------------------------
 Write-Host ""
 Write-Host "Enter the secrets for this environment." -ForegroundColor Yellow
 Write-Host "Values are masked. Press Enter to keep existing value (if file already exists)."
@@ -76,7 +76,7 @@ function ConvertFrom-SecureStringToPlain([Security.SecureString]$secure) {
 }
 
 function Read-SecretValue([string]$Prompt, [string]$ExistingValue = "", [switch]$Optional) {
-    $masked = if ($ExistingValue) { " [currently set — Enter to keep]" } elseif ($Optional) { " [optional — Enter to skip]" } else { " [required]" }
+    $masked = if ($ExistingValue) { " [currently set - Enter to keep]" } elseif ($Optional) { " [optional - Enter to skip]" } else { " [required]" }
     $secureInput = Read-Host "$Prompt$masked" -AsSecureString
     $value = ConvertFrom-SecureStringToPlain $secureInput
     if ([string]::IsNullOrWhiteSpace($value)) { return $ExistingValue }
@@ -84,30 +84,43 @@ function Read-SecretValue([string]$Prompt, [string]$ExistingValue = "", [switch]
 }
 
 # Load existing values if file exists (so operator can update only what changed)
-$existing = @{ ApiKeys = @{ Primary = ""; Admin = "" }; DataSources = @{ Db2 = @{ ConnectionString = "" } } }
+$existing = $null
 if (Test-Path $SecretsPath) {
     try {
-        $existing = Get-Content $SecretsPath | ConvertFrom-Json -AsHashtable
-        Write-Host "[INFO] Existing secrets file found — will update." -ForegroundColor DarkYellow
+        $existing = Get-Content $SecretsPath -Raw | ConvertFrom-Json
+        Write-Host "[INFO] Existing secrets file found - will update." -ForegroundColor DarkYellow
     } catch {
-        Write-Host "[WARN] Could not parse existing file — will overwrite." -ForegroundColor Yellow
+        Write-Host "[WARN] Could not parse existing file - will overwrite." -ForegroundColor Yellow
     }
 }
 
-$primaryKey   = Read-SecretValue "ApiKeys:Primary  (API key for SM-Portal / external callers)" `
-    (if ($existing.ApiKeys -and $existing.ApiKeys.Primary) { $existing.ApiKeys.Primary } else { "" })
-$adminKey     = Read-SecretValue "ApiKeys:Admin    (Admin API key for management operations)" `
-    (if ($existing.ApiKeys -and $existing.ApiKeys.Admin) { $existing.ApiKeys.Admin } else { "" })
-$db2ConnStr   = Read-SecretValue "DataSources:Db2:ConnectionString  (ODBC connection string)" `
-    (if ($existing.DataSources -and $existing.DataSources.Db2 -and $existing.DataSources.Db2.ConnectionString) { $existing.DataSources.Db2.ConnectionString } else { "" })
+# Reads $existing.A.B.C without throwing when a level is missing (StrictMode-safe; works in Windows PowerShell 5.1).
+function Get-ExistingSecret([string[]]$Path) {
+    $node = $existing
+    foreach ($key in $Path) {
+        if ($null -eq $node) { return "" }
+        $prop = $node.PSObject.Properties[$key]
+        if ($null -eq $prop) { return "" }
+        $node = $prop.Value
+    }
+    if ($null -eq $node) { return "" }
+    return [string]$node
+}
 
-# Optional — Supply Chain Workbench: the account the service connects to the legacy MSP's
+$primaryKey   = Read-SecretValue "ApiKeys:Primary  (API key for SM-Portal / external callers)" `
+    (Get-ExistingSecret 'ApiKeys', 'Primary')
+$adminKey     = Read-SecretValue "ApiKeys:Admin    (Admin API key for management operations)" `
+    (Get-ExistingSecret 'ApiKeys', 'Admin')
+$db2ConnStr   = Read-SecretValue "DataSources:Db2:ConnectionString  (ODBC connection string)" `
+    (Get-ExistingSecret 'DataSources', 'Db2', 'ConnectionString')
+
+# Optional - Supply Chain Workbench: the account the service connects to the legacy MSP's
 # Output share as (SRXAPP03 is in the CORP domain, which SRXGLOBAL doesn't trust). Skip on a
 # server where WorkbenchSync is not enabled. Kept here so re-running this script doesn't drop it.
 $shareUser     = Read-SecretValue "WorkbenchSync:ShareUser      (e.g. SRXAPP03\svc-msp-read)" `
-    (if ($existing.WorkbenchSync -and $existing.WorkbenchSync.ShareUser) { $existing.WorkbenchSync.ShareUser } else { "" }) -Optional
+    (Get-ExistingSecret 'WorkbenchSync', 'ShareUser') -Optional
 $sharePassword = Read-SecretValue "WorkbenchSync:SharePassword  (password for that account)" `
-    (if ($existing.WorkbenchSync -and $existing.WorkbenchSync.SharePassword) { $existing.WorkbenchSync.SharePassword } else { "" }) -Optional
+    (Get-ExistingSecret 'WorkbenchSync', 'SharePassword') -Optional
 
 # Validate
 $missing = @()
@@ -121,7 +134,7 @@ if ($missing.Count -gt 0) {
     exit 1
 }
 
-# ── 3. Write secrets file ──────────────────────────────────────────────────────
+# --- 3. Write secrets file ----------------------------------------------------
 $secrets = [ordered]@{
     ApiKeys    = [ordered]@{
         Primary = $primaryKey
@@ -143,13 +156,13 @@ if ($shareUser) {
 $secrets | ConvertTo-Json -Depth 5 | Set-Content -Path $SecretsPath -Encoding UTF8 -Force
 Write-Host "[OK] Secrets file written: $SecretsPath" -ForegroundColor Green
 
-# ── 4. Set NTFS ACLs ──────────────────────────────────────────────────────────
+# --- 4. Set NTFS ACLs ---------------------------------------------------------
 Write-Host ""
 Write-Host "Applying NTFS ACLs..." -ForegroundColor Cyan
 
 $acl = New-Object System.Security.AccessControl.FileSecurity
 
-# Disable inheritance — start from scratch (no inherited permissions)
+# Disable inheritance - start from scratch (no inherited permissions)
 $acl.SetAccessRuleProtection($true, $false)
 
 # Administrators: Full Control
@@ -182,14 +195,14 @@ try {
     $acl.AddAccessRule($poolRule)
     Write-Host "[OK] Read access granted to: $poolIdentity" -ForegroundColor Green
 } catch {
-    Write-Warning "Could not add ACL for '$poolIdentity' — verify app pool name is correct."
+    Write-Warning "Could not add ACL for '$poolIdentity' - verify app pool name is correct."
     Write-Warning "You may need to grant Read manually via File Explorer > Properties > Security."
 }
 
 Set-Acl -Path $SecretsPath -AclObject $acl
 Write-Host "[OK] ACLs applied. Inheritance disabled." -ForegroundColor Green
 
-# ── 5. Verify ─────────────────────────────────────────────────────────────────
+# --- 5. Verify ----------------------------------------------------------------
 Write-Host ""
 Write-Host "Verifying..." -ForegroundColor Cyan
 
@@ -206,7 +219,7 @@ try {
     exit 1
 }
 
-# ── 6. Summary ────────────────────────────────────────────────────────────────
+# --- 6. Summary ---------------------------------------------------------------
 Write-Host ""
 Write-Host "=== Setup Complete ===" -ForegroundColor Cyan
 Write-Host ""
@@ -217,10 +230,10 @@ Write-Host "Keys configured:"
 Write-Host "  ApiKeys:Primary                       [set]"
 Write-Host "  ApiKeys:Admin                         [set]"
 Write-Host "  DataSources:Db2:ConnectionString      [set]"
-Write-Host "  WorkbenchSync:ShareUser/SharePassword $(if ($shareUser) { '[set]' } else { '[not set — Workbench sync uses the app pool''s own access]' })"
+Write-Host "  WorkbenchSync:ShareUser/SharePassword $(if ($shareUser) { '[set]' } else { '[not set - Workbench sync uses the app pool''s own access]' })"
 Write-Host ""
 Write-Host "Next steps:" -ForegroundColor Yellow
-Write-Host "  1. Restart the ReportingService app pool:"
+Write-Host "  1. Restart the ReportingAPI app pool:"
 Write-Host "     & `"`$env:windir\system32\inetsrv\appcmd.exe`" recycle apppool /apppool.name:`"$AppPoolName`""
 Write-Host ""
 Write-Host "  2. Smoke test health endpoint:"
