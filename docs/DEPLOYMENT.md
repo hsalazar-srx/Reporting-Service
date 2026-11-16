@@ -67,20 +67,20 @@ dotnet publish src/Reporting.Api -c Release -o publish/
 & "$env:windir\system32\inetsrv\appcmd.exe" list app "Default Web Site/reporting"
 
 # Stop (before copying files)
-& "$env:windir\system32\inetsrv\appcmd.exe" stop apppool /apppool.name:"ReportingService"
+& "$env:windir\system32\inetsrv\appcmd.exe" stop apppool /apppool.name:"ReportingAPI"
 
 # Start (after copying files and editing web.config)
-& "$env:windir\system32\inetsrv\appcmd.exe" start apppool /apppool.name:"ReportingService"
+& "$env:windir\system32\inetsrv\appcmd.exe" start apppool /apppool.name:"ReportingAPI"
 
 # Verify settings (No Managed Code, idle timeout 0, Integrated pipeline)
-& "$env:windir\system32\inetsrv\appcmd.exe" list apppool "ReportingService" /text:*
+& "$env:windir\system32\inetsrv\appcmd.exe" list apppool "ReportingAPI" /text:*
 
 # Is a worker process actually running? (empty = process dead, sync cannot fire)
 & "$env:windir\system32\inetsrv\appcmd.exe" list wp
 
 # Fix: set managed runtime to No Managed Code
 & "$env:windir\system32\inetsrv\appcmd.exe" set apppool `
-    /apppool.name:"ReportingService" /managedRuntimeVersion:""
+    /apppool.name:"ReportingAPI" /managedRuntimeVersion:""
 ```
 
 ### Exchange Rate Sync — Required App Pool Settings
@@ -93,7 +93,7 @@ caused a four-month silent outage (Apr–Aug 2026).
 ```powershell
 # 1. Start the pool with IIS, without waiting for a request
 & "$env:windir\system32\inetsrv\appcmd.exe" set apppool `
-    /apppool.name:"ReportingService" /startMode:AlwaysRunning
+    /apppool.name:"ReportingAPI" /startMode:AlwaysRunning
 
 # 2. Preload the application
 & "$env:windir\system32\inetsrv\appcmd.exe" set app `
@@ -101,7 +101,7 @@ caused a four-month silent outage (Apr–Aug 2026).
 
 # 3. Never recycle on idle
 & "$env:windir\system32\inetsrv\appcmd.exe" set apppool `
-    /apppool.name:"ReportingService" /processModel.idleTimeout:00:00:00
+    /apppool.name:"ReportingAPI" /processModel.idleTimeout:00:00:00
 ```
 
 `idleTimeout=0` alone is **not sufficient** — it stops IIS killing a running process but never
@@ -115,7 +115,7 @@ starts one. Verify with `list wp`: the worker must appear with zero traffic. See
 .\scripts\Setup-ServerSecrets.ps1
 
 # Verify ACLs
-Get-Acl "C:\ProgramData\SRX\Reporting\secrets.json" | Format-List
+Get-Acl "C:\ProgramData\Scanfil\Reporting\secrets.json" | Format-List
 
 # Generate new API keys (on developer machine)
 .\scripts\generate-api-key-simple.ps1
@@ -148,11 +148,11 @@ Get-WebGlobalModule -Name "RewriteModule"
 
 ## Secrets Management (ADR-009)
 
-**Current approach (approved):** NTFS-protected JSON file at `C:\ProgramData\SRX\Reporting\secrets.json`.
+**Current approach (approved):** NTFS-protected JSON file at `C:\ProgramData\Scanfil\Reporting\secrets.json`.
 
 This file:
 - Lives **outside** the deployment folder — survives every redeployment without re-entry
-- Has NTFS ACLs: `IIS AppPool\ReportingService` (Read), `Administrators` (FullControl), `SYSTEM` (FullControl) — all other accounts explicitly denied
+- Has NTFS ACLs: `IIS AppPool\ReportingAPI` (Read), `Administrators` (FullControl), `SYSTEM` (FullControl) — all other accounts explicitly denied
 - Is NOT in source control (covered by `**/secrets.json` in `.gitignore`)
 - Has its **path** (not its contents) referenced via `REPORTING_SECRETS_PATH` in `web.config`
 
@@ -173,7 +173,7 @@ Setup: run `scripts\Setup-ServerSecrets.ps1` as Administrator on SRXWEBAPP1.
 1. Remove the `AddJsonFile(secretsFilePath)` block from `Program.cs`
 2. Add `builder.Configuration.AddAzureKeyVault(...)` — same key names work unchanged
 3. Upload secrets with double-hyphen notation: `ApiKeys--Primary`, `ApiKeys--Admin`, `DataSources--Db2--ConnectionString`
-4. Delete `C:\ProgramData\SRX\Reporting\secrets.json` from the server
+4. Delete `C:\ProgramData\Scanfil\Reporting\secrets.json` from the server
 5. Remove `REPORTING_SECRETS_PATH` env var from `web.config`
 
 ---
@@ -185,14 +185,14 @@ Setup: run `scripts\Setup-ServerSecrets.ps1` as Administrator on SRXWEBAPP1.
 
 ```powershell
 # Stop the pool
-& "$env:windir\system32\inetsrv\appcmd.exe" stop apppool /apppool.name:"ReportingService"
+& "$env:windir\system32\inetsrv\appcmd.exe" stop apppool /apppool.name:"ReportingAPI"
 
 # Swap physical path to previous backup
 & "$env:windir\system32\inetsrv\appcmd.exe" set app "Default Web Site/reporting" `
     /physicalPath:"C:\Deployments\Reporting\ReportingService_YYYYMMDD_HHmm"
 
 # Start pool and verify
-& "$env:windir\system32\inetsrv\appcmd.exe" start apppool /apppool.name:"ReportingService"
+& "$env:windir\system32\inetsrv\appcmd.exe" start apppool /apppool.name:"ReportingAPI"
 curl -s https://srxwebapp1/reporting/api/v1/health
 ```
 

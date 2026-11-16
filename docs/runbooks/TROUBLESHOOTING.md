@@ -42,8 +42,11 @@ requires an API key in Production — this is by design.
 ### 429 Too Many Requests
 
 **Symptom:** Clients receiving 429
-**Check:** Rate limit is 60 req/min per IP (fixed window). Expected for load testing.
-**Fix:** Increase `RateLimiting:PermitLimit` in appsettings.json (requires approval).
+**Check:** The response says how long to wait (`Retry-After` header, and the body text). Two budgets, fixed window of 60 s:
+- **Everything except the Supply Chain Workbench:** 60 req/min (UAT: 120) in total. SM-Portal is the only caller, so this is shared by everyone using the portal. Expected for load testing.
+- **Supply Chain Workbench** (`/api/v1/supplychain/workbench/...`): 300 req/min **per signed-in person** (`RateLimiting:WorkbenchPermitLimit`), counted by the `X-SC-User` SM-Portal sends. One person's big Excel download (a request per 100 lines) or bulk edit (a request per line) uses only their own budget. SM-Portal waits out a 429 and retries by itself.
+
+**Fix:** Increase `RateLimiting:PermitLimit` (or `WorkbenchPermitLimit`) in the environment's appsettings file (requires approval).
 
 ### Report Execution Timeout
 
@@ -75,6 +78,28 @@ requires an API key in Production — this is by design.
 **Symptom:** Immediate `DATA_SOURCE_UNAVAILABLE` with no retry delay
 **Check:** Circuit breaker opened after 5 failures. Wait 30s for auto-reset.
 **Fix:** Investigate IBM i connectivity. Check Windows Event Log for OdbcException details.
+
+### Supply Chain Workbench Returns 503 While Reports Work
+
+**Symptom:** `/api/v1/supplychain/workbench/...` answers 503 (SM-Portal: "Could not load the lines"), `/api/v1/reports` answers 200. The request log shows only the status; the body carries the reason.
+**Check:** The response body's `code`:
+- `WORKBENCH_NOT_CONFIGURED` ("The Workbench database is not configured on this server"): `WorkbenchSync:DatabasePath` is empty. Not a health problem.
+- `STORE_BUSY` (with `Retry-After`): another save held the SQLite lock. Transient; SM-Portal's bulk edit waits and retries that line once.
+**Fix:** For `WORKBENCH_NOT_CONFIGURED`, set it up as in [uat-deployment.md Section 7c](uat-deployment.md#section-7c-supply-chain-workbench-data-file-msp-share-first-sync), then restart the app pool.
+
+### Supply Chain Workbench Is Empty, Stale, or the Trend Has Gaps
+
+**Symptom:** The Workbench loads but lists no lines; or yesterday's lines are still showing; or the Dashboard trend has missing days.
+**Check:**
+1. `GET /api/v1/supplychain/workbench/sync` (X-API-Key): the last sync's `state` and each division's `result` and `message`.
+2. Startup log: `[WorkbenchSync] Enabled: …`. If it says `Disabled via configuration`, the settings are not being read (wrong appsettings file for the environment, or the pool was not restarted).
+3. `Failed` with a path, network or access message: the share `\\SRXAPP03\MSPOutput$` cannot be read. Check `WorkbenchSync:ShareUser` / `SharePassword` in `secrets.json`.
+4. `Failed` with "Refused: N rows against M": MSP wrote a file with under half the rows of the last one; the refusal is deliberate. Fix MSP's run.
+5. `Skipped` with "No daily MSP file found": MSP's file has not landed yet (about 05:50) or `Divisions`/`Company` do not match the file names.
+6. The worker process must be alive for the in-process timer to tick (prerequisites 6a–6c in uat-deployment.md). A day the service is down all morning has no trend figures, and there is no catch-up.
+**Fix:** `POST /api/v1/supplychain/workbench/sync` runs a sync now once the cause is fixed; a file already applied is skipped.
+
+**Trend gaps are not always faults.** A day MOVEX could not be read has no NG or Awaiting confirmation figure (a gap, never a zero); MSP writes files on weekdays only. A figure shown as a dash on the Dashboard is "unknown", not zero.
 
 ## Log Locations
 
@@ -147,7 +172,7 @@ resurrects it — it lives and dies with the worker process.
 ```powershell
 # 1. Start the pool with IIS, without waiting for a request  <- THE ACTUAL FIX
 & "$env:windir\system32\inetsrv\appcmd.exe" set apppool `
-    /apppool.name:"ReportingService" /startMode:AlwaysRunning
+    /apppool.name:"ReportingAPI" /startMode:AlwaysRunning
 
 # 2. Preload the application (warms the worker process)
 & "$env:windir\system32\inetsrv\appcmd.exe" set app `
@@ -155,7 +180,7 @@ resurrects it — it lives and dies with the worker process.
 
 # 3. Do not recycle on idle
 & "$env:windir\system32\inetsrv\appcmd.exe" set apppool `
-    /apppool.name:"ReportingService" /processModel.idleTimeout:00:00:00
+    /apppool.name:"ReportingAPI" /processModel.idleTimeout:00:00:00
 ```
 
 > **Prerequisite — `AlwaysRunning` and `preloadEnabled` do nothing without IIS Application
@@ -171,7 +196,7 @@ resurrects it — it lives and dies with the worker process.
 **Verify:**
 ```powershell
 # startMode must be AlwaysRunning, idleTimeout 00:00:00
-& "$env:windir\system32\inetsrv\appcmd.exe" list apppool "ReportingService" /text:*
+& "$env:windir\system32\inetsrv\appcmd.exe" list apppool "ReportingAPI" /text:*
 
 # Worker process must be listed even with zero traffic
 & "$env:windir\system32\inetsrv\appcmd.exe" list wp
@@ -204,9 +229,9 @@ is running. The app pool must be stopped before files can be replaced.
 
 **Fix:** Stop the app pool first, then copy, then start.
 ```powershell
-& "$env:windir\system32\inetsrv\appcmd.exe" stop apppool /apppool.name:"ReportingService"
+& "$env:windir\system32\inetsrv\appcmd.exe" stop apppool /apppool.name:"ReportingAPI"
 # Copy files here
-& "$env:windir\system32\inetsrv\appcmd.exe" start apppool /apppool.name:"ReportingService"
+& "$env:windir\system32\inetsrv\appcmd.exe" start apppool /apppool.name:"ReportingAPI"
 ```
 
 **Prevention:** Section 6.1 of the UAT runbook requires confirming and stopping the pool before any copy.
@@ -265,22 +290,22 @@ UAT deployment. `appsettings.UAT.json` sets `Swagger:EnableUI=true`, enabling th
 ### IIS Issue 7 — Wrong App Pool Stopped During Deployment
 
 **Symptom:** After stopping what appeared to be the correct app pool and copying files,
-the DLL copy still fails with `Access Denied`. The app pool was `DefaultAppPool`, not `ReportingService`.
+the DLL copy still fails with `Access Denied`. The app pool was `DefaultAppPool`, not `ReportingAPI`.
 
 **Root cause:** IIS may assign `DefaultAppPool` to new applications by default, or it may have been
 reassigned accidentally. Stopping `DefaultAppPool` does not release the lock on `Reporting.Api.dll`.
 
 **Fix:** Always confirm the assigned pool BEFORE stopping:
 ```powershell
-# Confirm which pool is assigned — look for applicationPool:ReportingService
+# Confirm which pool is assigned — look for applicationPool:ReportingAPI
 & "$env:windir\system32\inetsrv\appcmd.exe" list app "Default Web Site/reporting"
 
 # If it shows DefaultAppPool, fix the assignment first:
 & "$env:windir\system32\inetsrv\appcmd.exe" set app "Default Web Site/reporting" `
-    /applicationPool:"ReportingService"
+    /applicationPool:"ReportingAPI"
 
 # Then stop the correct pool:
-& "$env:windir\system32\inetsrv\appcmd.exe" stop apppool /apppool.name:"ReportingService"
+& "$env:windir\system32\inetsrv\appcmd.exe" stop apppool /apppool.name:"ReportingAPI"
 ```
 
 **Prevention:** Section 6.1 of the UAT runbook and pre-deployment checklist 1.4 both require confirming

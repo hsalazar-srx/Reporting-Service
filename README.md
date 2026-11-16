@@ -228,7 +228,7 @@ The nightly 23:00 UTC timer requires the IIS app pool idle timeout to be **disab
 
 ```powershell
 & "$env:windir\system32\inetsrv\appcmd.exe" set apppool `
-    /apppool.name:"ReportingService" /processModel.idleTimeout:00:00:00
+    /apppool.name:"ReportingAPI" /processModel.idleTimeout:00:00:00
 ```
 
 Without this, the default 20-minute idle timeout recycles the app pool before the timer fires.
