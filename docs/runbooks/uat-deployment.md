@@ -8,7 +8,7 @@
 | **IIS Sub-Application** | `/reporting` |
 | **Environment** | UAT (`ASPNETCORE_ENVIRONMENT=UAT`) |
 | **Reviewing Agents** | developer-dotnet · validator-iis-deploy · developer-integration · architect-system-design |
-| **Last Updated** | March 2026 |
+| **Last Updated** | November 2026 (Section 7c: Supply Chain Workbench) |
 
 ---
 
@@ -37,19 +37,19 @@ Verify every item before starting. Fix any failures before proceeding.
 | 1 | .NET 8 **Hosting Bundle** installed (not just Runtime) | `dotnet --info` on SRXWEBAPP1 — look for `Microsoft.AspNetCore.App 8.*` | SDK is not needed on the server |
 | 2 | ASP.NET Core Module v2 registered in IIS | `& "$env:windir\system32\inetsrv\appcmd.exe" list module /name:AspNetCoreModuleV2` — must return one result | Required for InProcess hosting |
 | 3 | **IIS URL Rewrite Module 2.1** installed | `Get-WebGlobalModule -Name "RewriteModule"` — must return a result | Required for HTTP→HTTPS redirect in `web.config`. **SM-Portal lesson #7: install before deploying.** |
-| 4 | App pool `ReportingService` exists | `& "$env:windir\system32\inetsrv\appcmd.exe" list apppool /name:ReportingService` | Must return exactly one result |
-| 5 | App pool: No Managed Code, Integrated Pipeline | `& "$env:windir\system32\inetsrv\appcmd.exe" list apppool "ReportingService" /text:*` — check `managedRuntimeVersion=""` and `pipelineMode="Integrated"` | CLR version must be blank (not v4.0) |
+| 4 | App pool `ReportingAPI` exists | `& "$env:windir\system32\inetsrv\appcmd.exe" list apppool /name:ReportingAPI` | Must return exactly one result |
+| 5 | App pool: No Managed Code, Integrated Pipeline | `& "$env:windir\system32\inetsrv\appcmd.exe" list apppool "ReportingAPI" /text:*` — check `managedRuntimeVersion=""` and `pipelineMode="Integrated"` | CLR version must be blank (not v4.0) |
 | 6 | App pool idle timeout disabled | Same command — check `idleTimeout="00:00:00"` | Required for 23:00 UTC exchange rate sync timer. Default 20 min kills the running process. **Not sufficient on its own — see 6a/6b.** |
-| 6a | App pool `startMode=AlwaysRunning` | Same command — check `startMode="AlwaysRunning"` | **Critical.** Default `OnDemand` means IIS only starts the worker on the first HTTP request, so the sync timer never exists until someone calls the API. Caused a 4-month silent outage (Apr–Aug 2026). Fix: `appcmd set apppool /apppool.name:"ReportingService" /startMode:AlwaysRunning` |
+| 6a | App pool `startMode=AlwaysRunning` | Same command — check `startMode="AlwaysRunning"` | **Critical.** Default `OnDemand` means IIS only starts the worker on the first HTTP request, so the sync timer never exists until someone calls the API. Caused a 4-month silent outage (Apr–Aug 2026). Fix: `appcmd set apppool /apppool.name:"ReportingAPI" /startMode:AlwaysRunning` |
 | 6b | Application preload enabled | `& "$env:windir\system32\inetsrv\appcmd.exe" list app "Default Web Site/reporting" /text:*` — check `preloadEnabled:true` | Warms the worker process on pool start. Fix: `appcmd set app "Default Web Site/reporting" /preloadEnabled:true` |
-| 6c | Worker process running with no traffic | `& "$env:windir\system32\inetsrv\appcmd.exe" list wp` | **Decisive check.** `ReportingService` must be listed. App pool state `Started` only means "allowed to start" — it does not mean a process exists. |
-| 7 | **Only one app pool** assigned to `/reporting` | `& "$env:windir\system32\inetsrv\appcmd.exe" list app "Default Web Site/reporting"` — must show `applicationPool:ReportingService` | **SM-Portal lesson #3:** two pools on the same app causes 500.35 errors. If this shows `DefaultAppPool`, fix it: `appcmd set app "Default Web Site/reporting" /applicationPool:"ReportingService"` |
+| 6c | Worker process running with no traffic | `& "$env:windir\system32\inetsrv\appcmd.exe" list wp` | **Decisive check.** `ReportingAPI` must be listed. App pool state `Started` only means "allowed to start" — it does not mean a process exists. |
+| 7 | **Only one app pool** assigned to `/reporting` | `& "$env:windir\system32\inetsrv\appcmd.exe" list app "Default Web Site/reporting"` — must show `applicationPool:ReportingAPI` | **SM-Portal lesson #3:** two pools on the same app causes 500.35 errors. If this shows `DefaultAppPool`, fix it: `appcmd set app "Default Web Site/reporting" /applicationPool:"ReportingAPI"` |
 | 8 | IIS sub-application `/reporting` exists and points to publish folder | IIS Manager → Default Web Site → reporting → Physical Path | Physical path must be the active publish folder |
 | 9 | HTTPS binding on Default Web Site | IIS Manager → Default Web Site → Bindings → HTTPS 443 present with valid certificate | Required — WR-5 |
-| 10 | Windows Authentication **disabled** on ReportingService | IIS Manager → /reporting → Authentication → Windows Authentication = Disabled | Reporting-Service uses API Key auth only. Enabling Windows Auth causes authentication middleware conflicts. |
+| 10 | Windows Authentication **disabled** on ReportingAPI | IIS Manager → /reporting → Authentication → Windows Authentication = Disabled | Reporting-Service uses API Key auth only. Enabling Windows Auth causes authentication middleware conflicts. |
 | 11 | IBM i ODBC DSN `MOVEX_PROD` configured for app pool identity | On SRXWEBAPP1: ODBC Data Sources (32/64-bit) → System DSN tab → `MOVEX_PROD` present | App pool identity must have permission to use the DSN |
-| 12 | Secrets file present | `Test-Path "C:\ProgramData\SRX\Reporting\secrets.json"` → must return `True` | If missing, run Section 5 before proceeding |
-| 13 | NTFS ACLs correct on secrets file | `Get-Acl "C:\ProgramData\SRX\Reporting\secrets.json" \| Format-List` — expect `IIS AppPool\ReportingService: Read`, `Administrators: FullControl`, `SYSTEM: FullControl`, no other entries | Run Section 5 to fix if wrong |
+| 12 | Secrets file present | `Test-Path "C:\ProgramData\Scanfil\Reporting\secrets.json"` → must return `True` | If missing, run Section 5 before proceeding |
+| 13 | NTFS ACLs correct on secrets file | `Get-Acl "C:\ProgramData\Scanfil\Reporting\secrets.json" \| Format-List` — expect `IIS AppPool\ReportingAPI: Read`, `Administrators: FullControl`, `SYSTEM: FullControl`, no other entries | Run Section 5 to fix if wrong |
 | 14 | Outbound HTTPS to rba.gov.au:443 allowed | `Test-NetConnection rba.gov.au -Port 443` from SRXWEBAPP1 | Required for nightly exchange rate sync |
 | 15 | `dotnet build` clean in Release | On developer machine: `dotnet build Reporting.Service.sln -c Release` → zero errors, zero warnings | Fix before deployment — do not deploy a dirty build |
 | 16 | `dotnet test` all green | `dotnet test --collect:"XPlat Code Coverage"` → all tests pass, coverage ≥ 80% | Check `tests/Reporting.Tests/TestResults/` |
@@ -94,7 +94,7 @@ Select-String -Path "src\Reporting.Api\Controllers\*.cs" -Pattern '\[Route\("rep
 
 ```powershell
 # Verify secrets.json does not contain placeholder values on SRXWEBAPP1
-$secrets = Get-Content "C:\ProgramData\SRX\Reporting\secrets.json" | ConvertFrom-Json
+$secrets = Get-Content "C:\ProgramData\Scanfil\Reporting\secrets.json" | ConvertFrom-Json
 if ($secrets.ApiKeys.Primary -match "^(your-|placeholder|changeme|TODO)") {
     Write-Error "secrets.json contains placeholder API key — run Setup-ServerSecrets.ps1"
 }
@@ -188,10 +188,10 @@ Run on the developer machine (not the server):
 ```
 
 The script will:
-1. Create `C:\ProgramData\SRX\Reporting\` if it does not exist
+1. Create `C:\ProgramData\Scanfil\Reporting\` if it does not exist
 2. Prompt for `ApiKeys:Primary`, `ApiKeys:Admin`, and `DataSources:Db2:ConnectionString`
 3. Write the JSON secrets file
-4. Apply NTFS ACLs: `IIS AppPool\ReportingService` (Read), `Administrators` (FullControl), `SYSTEM` (FullControl) — all other accounts denied
+4. Apply NTFS ACLs: `IIS AppPool\ReportingAPI` (Read), `Administrators` (FullControl), `SYSTEM` (FullControl) — all other accounts denied
 
 The secrets file structure it creates:
 
@@ -216,10 +216,10 @@ The secrets file structure it creates:
 ### 5.3 Verify ACLs After Setup
 
 ```powershell
-Get-Acl "C:\ProgramData\SRX\Reporting\secrets.json" | Format-List
+Get-Acl "C:\ProgramData\Scanfil\Reporting\secrets.json" | Format-List
 
 # Expected output — only these three entries:
-# IIS AppPool\ReportingService  Allow  Read, ReadAndExecute, Synchronize
+# IIS AppPool\ReportingAPI  Allow  Read, ReadAndExecute, Synchronize
 # BUILTIN\Administrators        Allow  FullControl
 # NT AUTHORITY\SYSTEM           Allow  FullControl
 ```
@@ -237,11 +237,11 @@ If any other account appears (e.g., `Everyone`, `NETWORK SERVICE`, `Domain Users
 ```powershell
 # Confirm the correct pool name
 & "$env:windir\system32\inetsrv\appcmd.exe" list app "Default Web Site/reporting"
-# Expected: APP "Default Web Site/reporting" (applicationPool:ReportingService)
+# Expected: APP "Default Web Site/reporting" (applicationPool:ReportingAPI)
 # If it shows DefaultAppPool — fix the assignment first (see Prerequisites #7)
 
 # Now stop it
-& "$env:windir\system32\inetsrv\appcmd.exe" stop apppool /apppool.name:"ReportingService"
+& "$env:windir\system32\inetsrv\appcmd.exe" stop apppool /apppool.name:"ReportingAPI"
 ```
 
 > ⚠️ **DLL File Lock:** .NET InProcess hosting holds a file lock on `Reporting.Api.dll` while running.
@@ -303,18 +303,18 @@ Open `web.config` in the IIS physical path and verify it contains:
 ### 6.4 Verify App Pool Configuration
 
 ```powershell
-& "$env:windir\system32\inetsrv\appcmd.exe" list apppool "ReportingService" /text:*
+& "$env:windir\system32\inetsrv\appcmd.exe" list apppool "ReportingAPI" /text:*
 ```
 
 Confirm all three:
-- `managedRuntimeVersion:` → must be **empty** (No Managed Code). If it shows `v4.0`, fix: `appcmd set apppool /apppool.name:"ReportingService" /managedRuntimeVersion:""`
-- `idleTimeout:` → must be **`00:00:00`** (disabled). If it shows `00:20:00`, fix: `appcmd set apppool /apppool.name:"ReportingService" /processModel.idleTimeout:00:00:00`
+- `managedRuntimeVersion:` → must be **empty** (No Managed Code). If it shows `v4.0`, fix: `appcmd set apppool /apppool.name:"ReportingAPI" /managedRuntimeVersion:""`
+- `idleTimeout:` → must be **`00:00:00`** (disabled). If it shows `00:20:00`, fix: `appcmd set apppool /apppool.name:"ReportingAPI" /processModel.idleTimeout:00:00:00`
 - `pipelineMode:` → must be **`Integrated`**
 
 ### 6.5 Start the App Pool
 
 ```powershell
-& "$env:windir\system32\inetsrv\appcmd.exe" start apppool /apppool.name:"ReportingService"
+& "$env:windir\system32\inetsrv\appcmd.exe" start apppool /apppool.name:"ReportingAPI"
 
 # Allow ~5 seconds for the app to initialise, then proceed to Section 7
 Start-Sleep -Seconds 5
@@ -360,7 +360,9 @@ curl -s -H "X-API-Key: <primary-key>" "https://srxwebapp1/reporting/api/v1/repor
 
 **Step 5 — Rate limit verification**
 
-UAT rate limit is **120 req/min**. If the 429 fires at ~61 requests, Production config is active (Swagger may have loaded but SkipWeekends and rate limit config are wrong).
+UAT rate limit is **120 req/min** for everything except the Supply Chain Workbench. If the 429 fires at ~61 requests, Production config is active (Swagger may have loaded but SkipWeekends and rate limit config are wrong).
+
+(The Workbench is counted separately, per signed-in person: `RateLimiting:WorkbenchPermitLimit`, default 300 a minute each. It is not part of this test; see Section 7c.)
 
 ```powershell
 $hitAt = $null
@@ -392,6 +394,7 @@ Verify the `/reports` route in SM-Portal loads report data proxied from this ser
 | **503 Degraded** | App is up but data source unhealthy | Run `/api/v1/health/data-sources` to identify which source is failing. Check IBM i ODBC DSN and SQL Server 150.3.20.116 connectivity. |
 | **429 firing at ~61** | Production rate limit active (60/min) | `ASPNETCORE_ENVIRONMENT` is `Production`, not `UAT`. Fix `web.config`. |
 | **Swagger 404** | `ASPNETCORE_ENVIRONMENT=Production` | Fix `web.config` → set to `UAT` → restart pool. |
+| **503 on `/supplychain/workbench/...` while `/reports` is 200** | `WORKBENCH_NOT_CONFIGURED`: the Workbench database path is not set. Not a health problem. | Section 7c. |
 
 ---
 
@@ -534,6 +537,152 @@ process first (`Get-Process w3wp`), then the scheduled task's `LastTaskResult`.
 
 ---
 
+## Section 7c: Supply Chain Workbench (data file, MSP share, first sync)
+
+**Required before SM-Portal's Supply Chain page can show anything.** Deploying the code is not enough: the
+Workbench is off until the settings below exist. Without them every Workbench call answers
+**503 `WORKBENCH_NOT_CONFIGURED`** ("The Workbench database is not configured on this server"), while `/reports`
+keeps working, because reports need none of this. SM-Portal shows that message in the red "Could not load the
+lines" banner on the Workbench tab.
+
+What the Workbench needs, and where each piece goes:
+
+| Piece | What it is | Where it is set |
+|---|---|---|
+| **Data file** | One SQLite file, the only thing this service writes. Holds the MSP lines, buyers' entries, the Category menu and the daily figures behind the Dashboard trend. | `WorkbenchSync:DatabasePath` in the environment's appsettings file |
+| **Sync settings** | Turn the daily sync on; where MSP writes its files; which division and company. | `WorkbenchSync:Enabled`, `OutputFolder`, `Divisions`, `Company` in the same appsettings file |
+| **Share account** | The account the service connects to the MSP Output share as. SRXAPP03 is in the untrusted CORP domain, so the app pool's own identity cannot read it. | `WorkbenchSync:ShareUser` and `SharePassword` in the **secrets file** (never in appsettings) |
+
+### 7c.1 Create the data folder
+
+The file goes on a backed-up path (`E:\data\` was confirmed as backed up on 2026-11-04). The app pool identity
+needs **Modify** on the folder, not just on the file: SQLite creates `-wal` and `-shm` files beside it.
+
+```powershell
+# On SRXWEBAPP1, elevated
+New-Item -ItemType Directory -Force E:\data | Out-Null
+icacls E:\data /grant "IIS AppPool\ReportingAPI:(OI)(CI)M"
+```
+
+The file itself (`E:\data\supplychain.db`) is created by the first sync. Do not create it by hand.
+
+### 7c.2 Add the share account to the secrets file
+
+`Setup-ServerSecrets.ps1` asks for two optional values at the end: `WorkbenchSync:ShareUser`
+(`SRXAPP03\svc-msp-read`) and `WorkbenchSync:SharePassword`. Pressing **Enter keeps every value that is already
+set**, so re-running it to add these two does not disturb the API keys or the DB2 connection string.
+
+```powershell
+# Run in an elevated PowerShell (Windows PowerShell 5.1 is fine)
+cd C:\Projects\Reporting-Service\scripts
+.\Setup-ServerSecrets.ps1
+```
+
+> ⚠️ If you see `[WARN] Could not parse existing file - will overwrite`, stop (Ctrl+C): continuing means
+> re-entering every key. The secrets file now lives at `C:\ProgramData\Scanfil\Reporting\secrets.json`
+> (same parent folder as SM-Portal); a file left at the old `C:\ProgramData\SRX\Reporting\` path is not read.
+>
+> Keep server scripts ASCII-only (or save them as UTF-8 **with BOM**). Windows PowerShell 5.1 reads a BOM-less
+> UTF-8 file as Windows-1252, so an em dash inside a string becomes `â€”` and breaks the parse.
+
+The account `SRXAPP03\svc-msp-read` must exist with **read** on `\\SRXAPP03\MSPOutput$`. That is arranged with
+whoever runs SRXAPP03, not by this service. Check it before blaming the config (see 7c.5).
+
+### 7c.3 Add the section to the environment's appsettings file
+
+Put it in a file the pool actually loads, in the **deployed** folder (`C:\inetpub\wwwroot\Reporting-Api`):
+
+- `appsettings.json` is loaded in every environment. This is the safe choice, and the one that worked on UAT on
+  2026-11-16 (the pool was running as `Production`, so `appsettings.UAT.json` was never read).
+- `appsettings.UAT.json` is read **only** when `ASPNETCORE_ENVIRONMENT=UAT` in the deployed `web.config`, which
+  every deploy resets to `Production` (Section 6.3). The repository has no Production file.
+
+**How to tell which environment the pool runs as:** a UAT pool logs Debug and Microsoft Information lines
+("Request starting …"); a Production one logs only warnings and above from Microsoft. A block put in a file the pool
+does not load produces exactly this symptom: the startup line shows `Enabled` but `from ` with an empty folder, and
+every Workbench call answers 503.
+
+A redeploy that copies the publish output over the folder replaces these files. Keep the `WorkbenchSync` block
+somewhere you can re-apply it, and re-check it after each deploy.
+
+```json
+"WorkbenchSync": {
+  "Enabled": true,
+  "OutputFolder": "\\\\SRXAPP03\\MSPOutput$",
+  "DatabasePath": "E:\\data\\supplychain.db",
+  "Divisions": [ "D" ],
+  "Company": "100"
+}
+```
+
+- `ShareUser` and `SharePassword` are **not** here: they come from the secrets file. `appsettings.json` ships a
+  `{{FROM_SECRETS_FILE}}` placeholder for the password.
+- `Divisions`: `D` is Melbourne. `L` (Johor Bahru) follows once the module is proven.
+- Leave `WindowStart`, `WindowEnd`, `CheckIntervalMinutes`, `MinFileAgeMinutes` and `MinRowRatio` at their
+  defaults unless there is a reason. MSP's run starts at 05:30 and its files land about 05:50–05:57; the timer
+  checks every 15 minutes between 05:45 and 09:30 Melbourne time.
+- **`DatabasePath` alone** is enough to stop the 503: the Workbench then loads but is empty. The sync needs
+  `Enabled` and the share settings as well.
+
+Restart the app pool after changing any of this (settings are read at startup).
+
+### 7c.4 Check it started, then run the first sync
+
+**Startup log.** After the restart, `logs\reporting-service-YYYYMMDD.log` must contain:
+
+```
+[WorkbenchSync] Enabled: divisions D, every 15 min between 05:45 and 09:30, from \\SRXAPP03\MSPOutput$
+```
+
+`[WorkbenchSync] Disabled via configuration (WorkbenchSync:Enabled=false)` means the settings were not picked up
+(wrong file for the environment, or the pool was not restarted).
+
+**First sync.** Do not wait for tomorrow's window. Run it now (an API key is required; replace `<primary-key>`):
+
+```powershell
+Invoke-RestMethod -Method Post -Headers @{ "X-API-Key" = "<primary-key>" } `
+    https://srxwebapp1/reporting/api/v1/supplychain/workbench/sync | ConvertTo-Json -Depth 5
+# Expected: state "Completed"; results[0].result "Applied"; rowsRead in the thousands; linesNew above zero on a first run
+```
+
+A file already applied is skipped (`"Skipped"`, "Already applied."), so running it again is harmless.
+`GET` on the same URL shows the last result without running one.
+
+**Read the lines back** (the Workbench identifies the caller by two headers that SM-Portal sets from the sign-in;
+here they are set by hand):
+
+```powershell
+Invoke-RestMethod -Headers @{ "X-API-Key" = "<primary-key>"; "X-SC-User" = 'SRXGLOBAL\<your-account>'; "X-SC-Role" = "manager" } `
+    "https://srxwebapp1/reporting/api/v1/supplychain/workbench/rows?division=D&pageSize=5"
+# Expected: total in the thousands; rows with moOrder, item, buyer, buyStatus; liveAvailable true
+```
+
+Then open SM-Portal → Supply Chain: the Workbench lists lines, and the Dashboard shows the cards and the backlog per
+buyer. The **trend** starts with the single day just synced and builds up one point per working day. The sync also
+writes that day's figures, so it is correct from the first morning.
+
+### 7c.5 If something is wrong
+
+| What you see | Meaning | First action |
+|---|---|---|
+| `503 WORKBENCH_NOT_CONFIGURED` on any Workbench call | `WorkbenchSync:DatabasePath` is empty. | 7c.3. Check the setting is in the file for this environment, then restart the pool. |
+| `POST …/sync` answers 503, `state` "Disabled" | `WorkbenchSync:Enabled` is false. | 7c.3, then restart the pool. |
+| Sync `state` "Failed", message about the path, the network or access denied | The service could not read `\\SRXAPP03\MSPOutput$`. | From SRXWEBAPP1 check the share is reachable and that `ShareUser`/`SharePassword` in `secrets.json` are right and the account can read it. |
+| Sync result "Failed", message starts "Refused: N rows against M" | The file has under half the rows of the last applied one (a broken MSP run). The refusal is deliberate. | Look at the file on SRXAPP03. Fix MSP's run; the next check applies the good file. |
+| Sync result "Skipped", "No daily MSP file found" | No `MSP…D100.xlsx` daily file in the folder yet, or it was written under 5 minutes ago. | Check the time (MSP's files land about 05:50) and that `Divisions` and `Company` match the file names. |
+| Workbench loads but is empty | Configured, but no sync has applied a file. | 7c.4, first sync. |
+| PO status, ETA and OK/NG show `?`, or the NG card is a dash | MOVEX could not be read for the live fields. | `/api/v1/health/data-sources`; check the IBM i DSN (Prerequisites #11). The lines themselves are unaffected. |
+| 403 or "No access to the Workbench" in SM-Portal | The person is in none of the Supply Chain AD groups (`pur-buyer`, `pur-manager`, `pur-admin`). | A group question for SM-Portal's side; see its `config/rbac-config.json`. |
+| 429 on a big Excel download or bulk edit | The person used up their request budget for the minute. | Workbench requests are counted **per signed-in person** (300 a minute each); SM-Portal waits and retries by itself. See TROUBLESHOOTING.md. |
+
+> **No scheduled-task backstop exists for the Workbench sync yet.** Unlike the exchange rate sync (Section 7b),
+> the Workbench sync relies on its in-process timer, which only ticks while the worker process is alive. The
+> prerequisites 6a–6c (`AlwaysRunning`, preload, worker listed with no traffic) therefore matter just as much
+> here. `POST …/workbench/sync` is built for a scheduled task to call it, but no registration script has been
+> written. A day on which the service is down all morning has no figures for the trend.
+
+---
+
 ## Section 8: Rollback Procedure
 
 Use this procedure if smoke tests fail and the issue cannot be resolved quickly.
@@ -541,7 +690,7 @@ Use this procedure if smoke tests fail and the issue cannot be resolved quickly.
 **Step 1 — Stop the app pool**
 
 ```powershell
-& "$env:windir\system32\inetsrv\appcmd.exe" stop apppool /apppool.name:"ReportingService"
+& "$env:windir\system32\inetsrv\appcmd.exe" stop apppool /apppool.name:"ReportingAPI"
 ```
 
 **Step 2 — Swap physical path to previous backup**
@@ -559,7 +708,7 @@ Write-Host "IIS physical path swapped to: $backupPath"
 **Step 3 — Start the pool and re-run smoke tests**
 
 ```powershell
-& "$env:windir\system32\inetsrv\appcmd.exe" start apppool /apppool.name:"ReportingService"
+& "$env:windir\system32\inetsrv\appcmd.exe" start apppool /apppool.name:"ReportingAPI"
 Start-Sleep -Seconds 5
 # Re-run Section 7 smoke tests
 ```
@@ -589,9 +738,12 @@ Complete before marking UAT deployment as done.
 | Item | Value |
 |---|---|
 | IIS physical path | Configured in IIS Manager — verify before copying |
-| Secrets file | `C:\ProgramData\SRX\Reporting\secrets.json` |
+| Secrets file | `C:\ProgramData\Scanfil\Reporting\secrets.json` |
+| Workbench data file | `E:\data\supplychain.db` (set by `WorkbenchSync:DatabasePath`; Section 7c) |
+| MSP output share (read-only) | `\\SRXAPP03\MSPOutput$`, read as `SRXAPP03\svc-msp-read` (credentials in the secrets file) |
+| Workbench first sync | `POST https://srxwebapp1/reporting/api/v1/supplychain/workbench/sync` (X-API-Key) |
 | Backup folder root | `C:\Deployments\Reporting\` (recommended) |
-| App pool name | `ReportingService` |
+| App pool name | `ReportingAPI` |
 | Health check URL | `https://srxwebapp1/reporting/api/v1/health` |
 | Swagger URL (UAT only) | `https://srxwebapp1/reporting/swagger` |
 | Windows Event Log | Event Viewer → Windows Logs → Application → Source: "IIS ANCM Web Server" |

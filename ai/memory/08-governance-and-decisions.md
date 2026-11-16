@@ -96,11 +96,11 @@ See ADR-005 (superseded) in `ai/memory/01-system-architecture.md`.
 
 **Rule deviation from:** WORKSPACE_RULES.md WR-3 (Azure Key Vault required for prod secrets)
 
-**Interim approach:** NTFS-protected JSON file at `C:\ProgramData\SRX\Reporting\secrets.json`
+**Interim approach:** NTFS-protected JSON file at `C:\ProgramData\Scanfil\Reporting\secrets.json`
 
 **Why it's significantly better than web.config:**
 - File lives **outside** the deployment folder — survives every redeployment without re-entry
-- NTFS ACLs: only `IIS AppPool\ReportingService` (Read) + Administrators (FullControl) — no other accounts
+- NTFS ACLs: only `IIS AppPool\ReportingAPI` (Read) + Administrators (FullControl) — no other accounts
 - Not in source control (covered by `**/secrets.json` in `.gitignore`)
 - File path (not the secrets) is in `web.config` via `REPORTING_SECRETS_PATH`
 
@@ -119,7 +119,7 @@ The script prompts for each value, writes the file, and applies ACLs.
 1. Remove `AddJsonFile(secretsFilePath)` block from `Program.cs`
 2. Add `builder.Configuration.AddAzureKeyVault(...)` — same key names work unchanged
 3. Upload: `ApiKeys--Primary`, `ApiKeys--Admin`, `DataSources--Db2--ConnectionString`
-4. Delete `C:\ProgramData\SRX\Reporting\secrets.json` from the server
+4. Delete `C:\ProgramData\Scanfil\Reporting\secrets.json` from the server
 5. Remove `REPORTING_SECRETS_PATH` env var from `web.config`
 
 **Status:** ✅ APPROVED (Development Team authority — non-breaking interim deviation)

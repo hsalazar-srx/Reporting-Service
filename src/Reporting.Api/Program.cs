@@ -31,16 +31,16 @@ try
     // ── Server secrets file (Production) ─────────────────────────────────────────
     // Secrets are stored in a protected JSON file OUTSIDE the deployment folder.
     // Path is configurable via REPORTING_SECRETS_PATH env var (set in web.config).
-    // Default: C:\ProgramData\SRX\Reporting\secrets.json
+    // Default: C:\ProgramData\Scanfil\Reporting\secrets.json
     //
-    // Security: NTFS ACLs grant Read to "IIS AppPool\ReportingService" only.
+    // Security: NTFS ACLs grant Read to "IIS AppPool\ReportingAPI" only.
     // The file is never in the deployment folder — survives app redeployments.
     //
     // Upgrade path: Replace this block with AddAzureKeyVault() when KV is provisioned (ADR-006).
     //
     // Setup: Run scripts\Setup-ServerSecrets.ps1 on SRXWEBAPP1 to create the file and ACLs.
     var secretsFilePath = builder.Configuration["REPORTING_SECRETS_PATH"]
-        ?? @"C:\ProgramData\SRX\Reporting\secrets.json";
+        ?? @"C:\ProgramData\Scanfil\Reporting\secrets.json";
 
     if (File.Exists(secretsFilePath))
     {
@@ -255,7 +255,7 @@ try
     // ── Startup: start exchange rate sync (background, non-blocking on failure) ──
     // NOTE (B6): IIS app pool idleTimeout MUST be set to 0 on SRXWEBAPP1 app pool,
     // otherwise the pool will be recycled before the 23:00 UTC timer fires.
-    // Command: appcmd set apppool /apppool.name:"ReportingService" /processModel.idleTimeout:00:00:00
+    // Command: appcmd set apppool /apppool.name:"ReportingAPI" /processModel.idleTimeout:00:00:00
     var exchangeRateSync = app.Services.GetRequiredService<ExchangeRateSyncService>();
     try
     {

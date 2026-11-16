@@ -44,7 +44,7 @@ UAT is a subset of Production — all UAT gates also apply to Production.
     (setting this causes Kestrel port conflict under InProcess hosting — SM-Portal Issue #4)
 [ ] web.config — stdoutLogEnabled = false
     (enable only temporarily for startup debugging, never leave enabled)
-[ ] web.config — REPORTING_SECRETS_PATH = C:\ProgramData\SRX\Reporting\secrets.json
+[ ] web.config — REPORTING_SECRETS_PATH = C:\ProgramData\Scanfil\Reporting\secrets.json
 [ ] appsettings.UAT.json present in publish output
     (activates: Swagger=true, rate=120/min, debug logging, SkipWeekends=false)
 [ ] config/report-catalog.json present in publish output
@@ -53,24 +53,24 @@ UAT is a subset of Production — all UAT gates also apply to Production.
 ### 1.4 Infrastructure Gates
 
 ```
-[ ] App pool ReportingService: No Managed Code (managedRuntimeVersion=""), Integrated Pipeline
-    Command: appcmd list apppool "ReportingService" /text:*
+[ ] App pool ReportingAPI: No Managed Code (managedRuntimeVersion=""), Integrated Pipeline
+    Command: appcmd list apppool "ReportingAPI" /text:*
 [ ] App pool idle timeout: 00:00:00 (disabled)
     Required for 23:00 UTC exchange rate sync. Default 20-min timeout kills the hosted service.
 [ ] Only one app pool assigned to /reporting
-    Command: appcmd list app "Default Web Site/reporting" → must show applicationPool:ReportingService
+    Command: appcmd list app "Default Web Site/reporting" → must show applicationPool:ReportingAPI
     (DefaultAppPool assigned = 500.35 errors — SM-Portal Issue #3)
 [ ] Windows Authentication DISABLED on /reporting in IIS
     (Reporting-Service uses API Key auth only — Windows Auth causes middleware conflicts)
 [ ] IIS URL Rewrite Module 2.1 installed
     Command: Get-WebGlobalModule -Name "RewriteModule"
     Required for HTTP→HTTPS redirect in web.config. (SM-Portal Issue #7)
-[ ] secrets.json present: Test-Path C:\ProgramData\SRX\Reporting\secrets.json → True
-[ ] secrets.json ACLs correct: Get-Acl ... shows IIS AppPool\ReportingService=Read ONLY
+[ ] secrets.json present: Test-Path C:\ProgramData\Scanfil\Reporting\secrets.json → True
+[ ] secrets.json ACLs correct: Get-Acl ... shows IIS AppPool\ReportingAPI=Read ONLY
     (no other non-admin accounts in ACL)
 [ ] secrets.json does not contain placeholder values
     (strings matching "your-", "placeholder", "changeme", "TODO")
-[ ] IBM i ODBC DSN MOVEX_PROD configured for ReportingService app pool identity
+[ ] IBM i ODBC DSN MOVEX_PROD configured for ReportingAPI app pool identity
 [ ] HTTPS binding on Default Web Site (WR-5)
 ```
 
