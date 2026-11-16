@@ -1,7 +1,7 @@
 using System.Reflection;
-using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.OpenApi.Models;
+using Reporting.Api;
 using Reporting.Api.Middleware;
 using Reporting.Core.Catalog;
 using Reporting.Core.Pipeline;
@@ -237,32 +237,11 @@ try
     });
 
     // ── Rate limiting — Gap 1 mitigation ─────────────────────────────────────────
-    // Fixed window: 60 req/min per IP. Health controller is exempt via [DisableRateLimiting].
+    // Fixed window. One general budget (60/min) for everything except the Workbench, which is counted per signed-in
+    // person (300/min each) so one person's download cannot use up everyone's. See ApiRateLimiting. The Health
+    // controller is exempt via [DisableRateLimiting].
     builder.Services.AddRateLimiter(options =>
-    {
-        options.AddFixedWindowLimiter("api", opt =>
-        {
-            opt.PermitLimit = builder.Configuration.GetValue<int>("RateLimiting:PermitLimit", 60);
-            opt.Window = TimeSpan.FromSeconds(
-                builder.Configuration.GetValue<int>("RateLimiting:WindowSeconds", 60));
-            opt.QueueLimit = builder.Configuration.GetValue<int>("RateLimiting:QueueLimit", 0);
-            opt.QueueProcessingOrder = QueueProcessingOrder.OldestFirst;
-        });
-
-        options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-
-        options.OnRejected = async (context, cancellationToken) =>
-        {
-            context.HttpContext.Response.ContentType = "application/json";
-            await context.HttpContext.Response.WriteAsJsonAsync(new
-            {
-                code = "RATE_LIMIT_EXCEEDED",
-                message = "Too many requests. Please retry after 60 seconds.",
-                correlationId = context.HttpContext.TraceIdentifier,
-                timestamp = DateTime.UtcNow
-            }, cancellationToken);
-        };
-    });
+        ApiRateLimiting.Configure(options, ApiRateLimitSettings.From(builder.Configuration)));
 
     // ── Build ─────────────────────────────────────────────────────────────────────
     var app = builder.Build();
