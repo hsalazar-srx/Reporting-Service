@@ -101,16 +101,24 @@ public sealed class WorkbenchSync(
     /// </summary>
     public static MspOutputCandidate? PickLatestDailyFile(
         IEnumerable<MspOutputCandidate> candidates, string division, string company, DateTime now, TimeSpan minAge) =>
+        EarliestDailyFilePerDay(candidates.Where(c => now - c.WrittenAt >= minAge), division, company)
+            .FirstOrDefault();
+
+    /// <summary>
+    /// The file that stands for each day: of the division's and company's scheduled MSP runs written that day (no
+    /// customer, no other report type), the earliest. Newest day first. The sync takes the first of these; the
+    /// trend backfill takes them all, so the two always agree on which file is a day's.
+    /// </summary>
+    public static IEnumerable<MspOutputCandidate> EarliestDailyFilePerDay(
+        IEnumerable<MspOutputCandidate> candidates, string division, string company) =>
         candidates
-            .Where(c => now - c.WrittenAt >= minAge)
             .Where(c => MspOutputFileName.TryParse(c.Path, out var name)
                         && name!.Prefix == "MSP" && name.IsDailyRun
                         && name.Division.Equals(division, StringComparison.OrdinalIgnoreCase)
                         && name.Company == company)
             .GroupBy(c => DateOnly.FromDateTime(c.WrittenAt))
             .OrderByDescending(g => g.Key)
-            .Select(g => g.OrderBy(c => c.WrittenAt).First())
-            .FirstOrDefault();
+            .Select(g => g.OrderBy(c => c.WrittenAt).First());
 
     public IReadOnlyList<SyncRunResult> Run()
     {

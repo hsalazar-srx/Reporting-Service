@@ -591,6 +591,38 @@ public sealed class WorkbenchStore(string databasePath, int busyTimeoutSeconds =
         transaction.Commit();
     }
 
+    /// <summary>Whether the day has any figures at all for the division, from any source.</summary>
+    public bool HasAnyDailyCounts(DateOnly day, string division)
+    {
+        using var connection = Open();
+        return connection.ExecuteScalar<long>(
+            "SELECT COUNT(*) FROM DailyCount WHERE CountDate = @date AND Division = @division;",
+            new { date = Day(day), division }) > 0;
+    }
+
+    /// <summary>
+    /// Adds a day's figures only if the day has none, and says whether it did. The check and the insert are one
+    /// transaction, so figures written meanwhile (by the sync) are never replaced: a backfill only fills gaps.
+    /// </summary>
+    public bool AddDailyCountsIfAbsent(DateOnly day, string division, IReadOnlyCollection<DailyCountRow> rows)
+    {
+        using var connection = Open();
+        using var transaction = connection.BeginTransaction();
+        var date = Day(day);
+        var exists = connection.ExecuteScalar<long>(
+            "SELECT COUNT(*) FROM DailyCount WHERE CountDate = @date AND Division = @division;",
+            new { date, division }, transaction) > 0;
+        if (exists) return false;
+
+        connection.Execute("""
+            INSERT INTO DailyCount (CountDate, Division, Buyer, Kind, Bucket, Count)
+            VALUES (@date, @division, @Buyer, @Kind, @Bucket, @Count);
+            """,
+            rows.Select(r => new { date, division, r.Buyer, r.Kind, r.Bucket, r.Count }), transaction);
+        transaction.Commit();
+        return true;
+    }
+
     /// <summary>
     /// Whether a day's figures include the cards that need MOVEX (the NG card is the marker). A day written while
     /// MOVEX was down has no such rows, so a later check knows to try again.

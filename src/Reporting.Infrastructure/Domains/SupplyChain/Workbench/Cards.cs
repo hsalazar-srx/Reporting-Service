@@ -78,12 +78,20 @@ public static class Cards
         };
     }
 
-    private static bool IsNoPo(WorkbenchLine line) =>
-        string.Equals(line.BuyStatus?.Trim(), NoPoBuyStatus, StringComparison.OrdinalIgnoreCase);
+    private static bool IsNoPo(WorkbenchLine line) => IsNoPoBuyStatus(line.BuyStatus);
+
+    private static bool ArrivesAfterMoStarts(WorkbenchLine line) => ArrivesAfterMoStarts(line.PlannedDate, line.MoStartDate);
+
+    /// <summary>
+    /// Whether MSP's Buy Status says the line has no purchase order. The one definition: the live cards and the
+    /// trend rebuilt from past MSP files both use it.
+    /// </summary>
+    public static bool IsNoPoBuyStatus(string? buyStatus) =>
+        string.Equals(buyStatus?.Trim(), NoPoBuyStatus, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Arriving on the MO start day is on time; without both dates the line is not called overdue.</summary>
-    private static bool ArrivesAfterMoStarts(WorkbenchLine line) =>
-        line.PlannedDate is { } planned && line.MoStartDate is { } start && planned > start;
+    public static bool ArrivesAfterMoStarts(DateOnly? plannedDate, DateOnly? moStartDate) =>
+        plannedDate is { } planned && moStartDate is { } start && planned > start;
 
     private static bool IsNotUpdated(string? updatedUtc, DateTime nowUtc) =>
         !DateTime.TryParseExact(updatedUtc, StampFormat, CultureInfo.InvariantCulture,
