@@ -681,6 +681,55 @@ writes that day's figures, so it is correct from the first morning.
 > here. `POST …/workbench/sync` is built for a scheduled task to call it, but no registration script has been
 > written. A day on which the service is down all morning has no figures for the trend.
 
+### 7c.6 Fill the trend's history (once, after the first sync)
+
+The Dashboard trend has one point per day the sync has run, so a new install starts with a single point. The
+**backfill** rebuilds the days before that from the daily MSP files already in `\\SRXAPP03\MSPOutput$`, so the trend is
+useful straight away. It needs the same settings as the sync (`DatabasePath` and `OutputFolder`); without both,
+`POST …/backfill` answers 503 `WORKBENCH_NOT_CONFIGURED`.
+
+**What it fills, and what it leaves empty.** Open lines, No PO, Overdue to order and Awaiting confirmation, from
+the file's own columns, with the same card definitions as the live cards (checked against the live summary on the
+real 9,164- and 10,938-line D100 files: identical figures). **NG** and **Not updated** stay gaps, never zeros: NG
+needs the PO's confirmed date from MOVEX and Not updated needs when each line's entry last changed, and a past
+file holds neither. The trend chart shows them as gaps for those days.
+
+**Safe to repeat.** It only fills gaps: a day that already has figures (from the sync or an earlier backfill) is
+never read or changed, and today is left to the sync. Newest days first, at most 20 files a call (each file is read
+over the network, and IIS cuts a request off at about 2 minutes); `remaining` says how many are left. It is an
+operator call (API key); SM-Portal does not use it.
+
+```powershell
+$h   = @{ "X-API-Key" = "<primary-key>" }
+$url = "https://srxwebapp1/reporting/api/v1/supplychain/workbench/backfill"
+
+# 1. Look first. A dry run is the default and writes nothing.
+Invoke-RestMethod -Method Post -Headers $h "$url`?division=D&weeks=26" | ConvertTo-Json -Depth 5
+# Expect: days[] with outcome "WouldWrite", openLines in the thousands, remaining = days still to do.
+
+# 2. Write. Repeat until remaining is 0 (about 7 calls for 26 weeks); stops if a call writes nothing.
+do {
+    $r = Invoke-RestMethod -Method Post -Headers $h "$url`?division=D&weeks=26&dryRun=false"
+    $written = @($r.days | Where-Object outcome -eq "Written").Count
+    "{0} written, {1} left, {2} already had figures" -f $written, $r.remaining, $r.alreadyHadFigures
+} while ($written -gt 0 -and $r.remaining -gt 0)
+```
+
+Reading the answer: each day has `outcome` **Written** (or **WouldWrite** on a dry run), **Failed** (the `message` says
+why: a file that cannot be read or has no lines) or **Skipped** (figures for that day appeared meanwhile). A Failed day
+is not written and is retried by the next call, so if the same days keep failing, look at those files first.
+
+| What you see | Meaning | First action |
+|---|---|---|
+| 503 `MSP_OUTPUT_UNREACHABLE` | The service could not read the Output share. | Same checks as a failed sync: `ShareUser`/`SharePassword` in `secrets.json`, and the account's read on the share. |
+| 409 `BACKFILL_RUNNING` | Another backfill call is still working. | Wait for it; do not start a second. |
+| 400 `INVALID_REQUEST` | `weeks` is not 1 to 52, `maxFiles` is not 1 to 50, or the division is not one of `WorkbenchSync:Divisions`. | Fix the query string. |
+| `days` empty, `remaining` 0, `alreadyHadFigures` > 0 | Everything in range is already filled. | Nothing to do. |
+| `days` empty, `alreadyHadFigures` 0 | No daily MSP file in that range for the division and company. | Check `Divisions`, `Company` and how far back the folder goes. |
+
+The day a figure belongs to is the file's **write date**, as for the sync. A day with no file (a weekend, or a day
+MSP did not run) gets no figures.
+
 ---
 
 ## Section 8: Rollback Procedure
