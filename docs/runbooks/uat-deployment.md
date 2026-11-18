@@ -727,13 +727,16 @@ do {
 } while ($written -gt 0 -and $r.remaining -gt 0)
 ```
 
+In Windows PowerShell 5.1 a failed call shows only the status line (for example `(503) Server Unavailable`). To see the
+service's own words, wrap the call: `try { $r = Invoke-RestMethod ... } catch { $_.ErrorDetails.Message }`.
+
 Reading the answer: each day has `outcome` **Written** (or **WouldWrite** on a dry run), **Failed** (the `message` says
 why: a file that cannot be read or has no lines) or **Skipped** (figures for that day appeared meanwhile). A Failed day
 is not written and is retried by the next call, so if the same days keep failing, look at those files first.
 
 | What you see | Meaning | First action |
 |---|---|---|
-| 503 `MSP_OUTPUT_UNREACHABLE` | The service could not read the Output share. | Same checks as a failed sync: `ShareUser`/`SharePassword` in `secrets.json`, and the account's read on the share. |
+| 503 `MSP_OUTPUT_UNREACHABLE` | The service could not read the Output share. The body's `message` and the service log give the Windows error: "The user name or password is incorrect" means the login was rejected (wrong or expired `ShareUser`/`SharePassword` on UAT; a lapsed stored login on a dev PC). | Same checks as a failed sync. Each message and its fix is in [TROUBLESHOOTING.md: Backfill or Sync Cannot Read the MSP Output Share](TROUBLESHOOTING.md#backfill-or-sync-cannot-read-the-msp-output-share). |
 | 409 `BACKFILL_RUNNING` | Another backfill call is still working. | Wait for it; do not start a second. |
 | 400 `INVALID_REQUEST` | `weeks` is not 1 to 52, `maxFiles` is not 1 to 50, or the division is not one of `WorkbenchSync:Divisions`. | Fix the query string. |
 | `days` empty, `remaining` 0, `alreadyHadFigures` > 0 | Everything in range is already filled. | Nothing to do. |
