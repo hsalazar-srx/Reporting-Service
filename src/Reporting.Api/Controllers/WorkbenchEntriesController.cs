@@ -205,7 +205,7 @@ public sealed class WorkbenchEntriesController(
 
         var who = caller!.WithBuyerCodes(store.BuyerCodesFor(caller.User));
         var days = counts.GetTrend(who, request.Division.Trim(), request.Weeks)
-            .Select(d => new TrendDayDto(d.Day, d.OpenLines, d.Cards.ToDictionary(c => ToCamel(c.Key.ToString()), c => c.Value)))
+            .Select(d => new TrendDayDto(d.Day, d.OpenLines, d.Cards.ToDictionary(c => ToCamel(c.Key.ToString()), c => c.Value), d.RangeMonths))
             .ToList();
 
         return Task.FromResult<IActionResult>(Ok(new TrendResponse(days, HttpContext.TraceIdentifier)));

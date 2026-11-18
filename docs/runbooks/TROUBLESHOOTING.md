@@ -93,13 +93,35 @@ requires an API key in Production — this is by design.
 **Check:**
 1. `GET /api/v1/supplychain/workbench/sync` (X-API-Key): the last sync's `state` and each division's `result` and `message`.
 2. Startup log: `[WorkbenchSync] Enabled: …`. If it says `Disabled via configuration`, the settings are not being read (wrong appsettings file for the environment, or the pool was not restarted).
-3. `Failed` with a path, network or access message: the share `\\SRXAPP03\MSPOutput$` cannot be read. Check `WorkbenchSync:ShareUser` / `SharePassword` in `secrets.json`.
+3. `Failed` with a path, network or access message: the share `\\SRXAPP03\MSPOutput$` cannot be read. Check `WorkbenchSync:ShareUser` / `SharePassword` in `secrets.json`, and see [Backfill or Sync Cannot Read the MSP Output Share](#backfill-or-sync-cannot-read-the-msp-output-share) for what each message means.
 4. `Failed` with "Refused: N rows against M": MSP wrote a file with under half the rows of the last one; the refusal is deliberate. Fix MSP's run.
 5. `Skipped` with "No daily MSP file found": MSP's file has not landed yet (about 05:50) or `Divisions`/`Company` do not match the file names.
 6. The worker process must be alive for the in-process timer to tick (prerequisites 6a–6c in uat-deployment.md). A day the service is down all morning has no trend figures, and there is no catch-up.
 **Fix:** `POST /api/v1/supplychain/workbench/sync` runs a sync now once the cause is fixed; a file already applied is skipped.
 
 **Trend gaps are not always faults.** A day MOVEX could not be read has no NG or Awaiting confirmation figure (a gap, never a zero); MSP writes files on weekdays only. A figure shown as a dash on the Dashboard is "unknown", not zero.
+
+**A step in the trend is not always growth either.** MSP's date range is a setting (`ToDateMonths` in `MailerConfig\MSPMelb.conf` on SRXAPP03): +6 months until early Nov 2026, +12 since, which reads about 6,400 lines against 9,500 for the same backlog. The Dashboard marks the day it changed ("MSP range 6→12 mo") and says so below the chart. See uat-deployment.md Section 7c.6.
+
+### Backfill or Sync Cannot Read the MSP Output Share
+
+**Symptom:** `POST /api/v1/supplychain/workbench/backfill` answers **503** `MSP_OUTPUT_UNREACHABLE`, or a sync run is `Failed` with a path, network or access message. In Windows PowerShell 5.1 the backfill shows only `The remote server returned an error: (503) Server Unavailable`; the reason is in the body and the log.
+**Check:**
+1. The body: `try { Invoke-RestMethod -Method Post -Headers $h $url } catch { $_.ErrorDetails.Message }`. The `message` is the Windows error.
+2. The service log, `[WorkbenchController] Backfill could not read the MSP Output folder` (backfill) or `[WorkbenchSync] …` (sync), followed by the exception text.
+3. Whether the share opens at all, as the same Windows user the service runs as: `Test-Path '\\SRXAPP03\<share>\<folder>'`, and `Test-NetConnection SRXAPP03 -Port 445` for the network.
+
+**What the message means** (SRXAPP03 is in the CORP domain, which SRXGLOBAL does not trust, so access depends on a CORP login):
+
+| Message | Meaning | Fix |
+|---|---|---|
+| `The user name or password is incorrect` (Windows error 1326) | The share rejected the login. **On UAT:** `WorkbenchSync:ShareUser` / `SharePassword` in `secrets.json` are wrong or expired (check whether the `svc-msp-read` password was changed). **On a dev PC** with no `ShareUser`: the login Windows had stored for SRXAPP03 has lapsed, typically after a VPN reconnect, a restart or a sign-in change; `net use` then shows no connection to it. | UAT: correct the secrets with `Setup-ServerSecrets.ps1` and run the backfill or sync again. Dev PC: open the folder in File Explorer, sign in with the account you normally use for that share and tick **Remember my credentials**, then confirm with `Test-Path`. The service connects on each call, so it needs no restart. |
+| `Access is denied` | The login works but has no read on that share. Your own account is denied on `\\SRXAPP03\MSPOutput$`; only `svc-msp-read` can read it. | UAT: grant the account read on the share. Dev PC: point `WorkbenchSync:OutputFolder` at `\\SRXAPP03\MSP-test\Output`, which your own account can read. |
+| `Could not connect to \\SRXAPP03\<share> as <user>: … (Windows error 1219)` | This process already has a connection to that server under other credentials. | Leave `ShareUser` blank on a dev PC so it uses the existing connection, or remove the old one (`net use \\SRXAPP03\<share> /delete`). |
+| `The network path was not found` | SRXAPP03 is not reachable by name: no VPN, or name resolution is down. | Reconnect the VPN; check `Test-NetConnection SRXAPP03 -Port 445`. |
+
+**Local runs:** leave `WorkbenchSync:ShareUser` and `SharePassword` unset. With no user the service makes no connection of its own and uses the Windows login of the user running it ([NetworkShareConnection](../../src/Reporting.Infrastructure/Domains/SupplyChain/Workbench/NetworkShareConnection.cs)), which is why it works only while that login to SRXAPP03 is alive.
+**Fix:** once the share opens again, repeat the call. Nothing is lost: a backfill only fills days that have no figures, and a sync skips a file it already applied.
 
 ## Log Locations
 

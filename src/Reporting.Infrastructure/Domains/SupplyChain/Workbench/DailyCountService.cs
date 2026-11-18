@@ -5,8 +5,12 @@ namespace Reporting.Infrastructure.Domains.SupplyChain.Workbench;
 /// <summary>What writing a day's figures did. LiveAvailable is false when MOVEX could not be read.</summary>
 public sealed record DailyCountOutcome(bool Written, bool LiveAvailable);
 
-/// <summary>One day of the trend. A card is null when that day's figures were written without MOVEX.</summary>
-public sealed record TrendDay(DateOnly Day, int OpenLines, IReadOnlyDictionary<Card, int?> Cards);
+/// <summary>
+/// One day of the trend. A card is null when that day's figures were written without MOVEX. RangeMonths is how many
+/// months of MO starts the day's MSP file held (null = unknown); a change from one day to the next means the figures
+/// either side are not comparable line for line.
+/// </summary>
+public sealed record TrendDay(DateOnly Day, int OpenLines, IReadOnlyDictionary<Card, int?> Cards, int? RangeMonths);
 
 /// <summary>
 /// The daily figures behind the Dashboard trend: after each sync, one row per buyer and bucket (open lines and
@@ -93,7 +97,9 @@ public sealed class DailyCountService(
     public IReadOnlyList<TrendDay> GetTrend(SupplyChainCaller caller, string division, int weeks)
     {
         var today = Today;
-        var totals = store.ReadDailyCounts(division, today.AddDays(-7 * weeks), today, caller.VisibleBuyerCodes);
+        var from = today.AddDays(-7 * weeks);
+        var totals = store.ReadDailyCounts(division, from, today, caller.VisibleBuyerCodes);
+        var ranges = store.ReadDailyScopes(division, from, today);
 
         return totals
             .GroupBy(t => t.Day)
@@ -104,7 +110,7 @@ public sealed class DailyCountService(
                     .Select(t => (int?)t.Count).SingleOrDefault();
 
                 var open = day.Where(t => t.Kind == DailyCountRow.OpenKind).Sum(t => t.Count);
-                return new TrendDay(day.Key, open, TrendCards.ToDictionary(card => card, Figure));
+                return new TrendDay(day.Key, open, TrendCards.ToDictionary(card => card, Figure), ranges.GetValueOrDefault(day.Key));
             })
             .OrderBy(d => d.Day)
             .ToList();

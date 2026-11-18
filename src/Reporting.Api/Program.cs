@@ -139,6 +139,25 @@ try
     // The entry API (PATCH entry, GET categories) over the same SQLite file. Active when DatabasePath is set.
     builder.Services.AddWorkbenchEntries(builder.Configuration);
 
+    // Trend backfill (POST workbench/backfill): needs the database and the MSP Output folder. Connects to the
+    // share per call, as the sync does. Not registered without both, and the endpoint then answers 503.
+    if (!string.IsNullOrWhiteSpace(workbenchOptions.DatabasePath) && !string.IsNullOrWhiteSpace(workbenchOptions.OutputFolder))
+    {
+        builder.Services.AddSingleton(sp => new DailyCountBackfillService((division, weeks, dryRun, maxFiles) =>
+        {
+            using var share = NetworkShareConnection.Open(
+                workbenchOptions.OutputFolder, workbenchOptions.ShareUser, workbenchOptions.SharePassword);
+            return new DailyCountBackfill(
+                workbenchOptions,
+                sp.GetRequiredService<WorkbenchStore>(),
+                new OkNgPolicy(sp.GetRequiredService<SupplyChainRules>()),
+                WorkbenchSync.ListFolder,
+                MspOutputReader.Read,
+                TimeProvider.System,
+                sp.GetRequiredService<ILogger<DailyCountBackfill>>()).Run(division, weeks, dryRun, maxFiles);
+        }));
+    }
+
     // ── Report pipeline ───────────────────────────────────────────────────────────
     // Data fetchers — one per report ID
     var db2ConnStr = builder.Configuration["DataSources:Db2:ConnectionString"] ?? string.Empty;

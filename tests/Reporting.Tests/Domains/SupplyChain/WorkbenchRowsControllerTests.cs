@@ -387,6 +387,18 @@ public sealed class WorkbenchRowsControllerTests : LineEntryTestBase
     }
 
     [Fact]
+    public async Task Trend_SaysHowFarAheadEachDaysFileReached_SoTheChartCanMarkARangeChange()
+    {
+        var day = DateOnly.FromDateTime(DateTime.Now).AddDays(-3);
+        Store.AddDailyCountsIfAbsent(day, LiveDivision,
+            [new DailyCountRow("ABUYER01", DailyCountRow.OpenKind, DailyCountRow.OpenBucket, 4)], rangeMonths: 6);
+
+        var result = await Controller(@"SRXGLOBALmanager", "manager").Trend(TrendReq());
+
+        Body<TrendResponse>(result, 200).Days.Should().ContainSingle().Which.RangeMonths.Should().Be(6);
+    }
+
+    [Fact]
     public async Task Trend_ABuyer_GetsTheirOwnLinesOnly()
     {
         await Counts().WriteAsync(LiveDivision, force: true);

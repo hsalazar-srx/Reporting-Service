@@ -49,6 +49,6 @@ public sealed class WorkbenchSummaryService(WorkbenchRowsService rows)
     }
 
     /// <summary>Buyer codes are upper case in MOVEX, but MSP text is not trusted to be: one buyer is one row.</summary>
-    private static string BuyerOf(string? code) =>
+    public static string BuyerOf(string? code) =>
         string.IsNullOrWhiteSpace(code) ? NoBuyer : code.Trim().ToUpperInvariant();
 }
