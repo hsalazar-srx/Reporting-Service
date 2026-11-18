@@ -16,7 +16,7 @@ namespace Reporting.Tests.Domains.SupplyChain;
 public sealed class WorkbenchBackfillControllerTests
 {
     private static readonly BackfillReport Report = new("D", new DateOnly(2026, 5, 18), new DateOnly(2026, 11, 15), DryRun: true,
-        [new BackfillDay(new DateOnly(2026, 11, 13), "MSP2027111320241113D100.xlsx", BackfillDay.WouldWrite, 4200, 12, null)],
+        [new BackfillDay(new DateOnly(2026, 11, 13), "MSP2027111320241113D100.xlsx", BackfillDay.WouldWrite, 4200, 12, null, RangeMonths: 12)],
         AlreadyHadFigures: 1, Remaining: 80);
 
     private readonly List<(string Division, int Weeks, bool DryRun, int MaxFiles)> _calls = [];
@@ -72,6 +72,7 @@ public sealed class WorkbenchBackfillControllerTests
         days.Should().ContainSingle();
         Prop(days[0], "outcome").Should().Be(BackfillDay.WouldWrite);
         Prop(days[0], "openLines").Should().Be(4200);
+        Prop(days[0], "rangeMonths").Should().Be(12);
     }
 
     [Fact]

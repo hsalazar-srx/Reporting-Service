@@ -694,6 +694,17 @@ real 9,164- and 10,938-line D100 files: identical figures). **NG** and **Not upd
 needs the PO's confirmed date from MOVEX and Not updated needs when each line's entry last changed, and a past
 file holds neither. The trend chart shows them as gaps for those days.
 
+**The MSP range changed in Nov 2026, so history is not comparable across it.** A daily MSP file holds the MOs
+whose start date falls within its range, and the range is a setting: `ToDateMonths` in the mailer's
+`MailerConfig\MSPMelb.conf` on SRXAPP03 (`MSPMailer.php:75-83`). It was **+6** months until early Nov 2026 and is
+**+12** now (live file read 2026-11-18: `+12`, last edited 2026-11-10; the first 12-month file is 4 Nov 19:43, the
+first scheduled one 6 Nov 06:01). The same backlog therefore reads about 6,400 lines under 6 months and about 9,500
+under 12, a jump that is a scope change, not growth. The backfill keeps every day, and records each day's range
+(`rangeMonths` in the answer, worked out from the to date in the file name; null when the name does not give a whole
+number of months). The trend returns it per day and the Dashboard marks where it changes, so the step is read as a
+change of scope. If someone edits `ToDateMonths` again, the next sync's file carries the new range and the chart
+flags it with no further work. Who asked for the change is not recorded in the files; ask whoever edits that conf.
+
 **Safe to repeat.** It only fills gaps: a day that already has figures (from the sync or an earlier backfill) is
 never read or changed, and today is left to the sync. Newest days first, at most 20 files a call (each file is read
 over the network, and IIS cuts a request off at about 2 minutes); `remaining` says how many are left. It is an
@@ -706,6 +717,7 @@ $url = "https://srxwebapp1/reporting/api/v1/supplychain/workbench/backfill"
 # 1. Look first. A dry run is the default and writes nothing.
 Invoke-RestMethod -Method Post -Headers $h "$url`?division=D&weeks=26" | ConvertTo-Json -Depth 5
 # Expect: days[] with outcome "WouldWrite", openLines in the thousands, remaining = days still to do.
+# rangeMonths is 6 on the older days and 12 from about 4-6 Nov (that step in openLines is the range, not the backlog).
 
 # 2. Write. Repeat until remaining is 0 (about 7 calls for 26 weeks); stops if a call writes nothing.
 do {

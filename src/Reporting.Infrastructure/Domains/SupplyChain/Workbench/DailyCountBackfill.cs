@@ -3,8 +3,12 @@ using Reporting.Infrastructure.Domains.SupplyChain.MspOutput;
 
 namespace Reporting.Infrastructure.Domains.SupplyChain.Workbench;
 
-/// <summary>One day the backfill looked at. OpenLines and Buyers are what was (or would be) written.</summary>
-public sealed record BackfillDay(DateOnly Day, string File, string Outcome, int OpenLines, int Buyers, string? Message)
+/// <summary>
+/// One day the backfill looked at. OpenLines and Buyers are what was (or would be) written. RangeMonths is how many
+/// months of MO starts the day's file held, read from its name (null = the name did not say, or the file was not read).
+/// </summary>
+public sealed record BackfillDay(
+    DateOnly Day, string File, string Outcome, int OpenLines, int Buyers, string? Message, int? RangeMonths = null)
 {
     public const string Written = "Written";
     public const string WouldWrite = "WouldWrite";
@@ -99,11 +103,12 @@ public sealed class DailyCountBackfill(
 
         var open = rows.Where(r => r.Kind == DailyCountRow.OpenKind).Sum(r => r.Count);
         var buyers = rows.Select(r => r.Buyer).Distinct().Count();
+        var range = MspOutputFileName.TryParse(file.Path, out var parsed) ? parsed!.MonthsAhead(day) : null;
         if (dryRun)
-            return new BackfillDay(day, name, BackfillDay.WouldWrite, open, buyers, null);
+            return new BackfillDay(day, name, BackfillDay.WouldWrite, open, buyers, null, range);
 
-        return store.AddDailyCountsIfAbsent(day, division, rows)
-            ? new BackfillDay(day, name, BackfillDay.Written, open, buyers, null)
-            : new BackfillDay(day, name, BackfillDay.Skipped, open, buyers, "Figures for the day appeared while the backfill ran; left as they are.");
+        return store.AddDailyCountsIfAbsent(day, division, rows, range)
+            ? new BackfillDay(day, name, BackfillDay.Written, open, buyers, null, range)
+            : new BackfillDay(day, name, BackfillDay.Skipped, open, buyers, "Figures for the day appeared while the backfill ran; left as they are.", range);
     }
 }

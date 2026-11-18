@@ -99,6 +99,7 @@ public sealed class WorkbenchController(
         days = report.Days.Select(d => new
         {
             day = d.Day, file = d.File, outcome = d.Outcome, openLines = d.OpenLines, buyers = d.Buyers, message = d.Message,
+            rangeMonths = d.RangeMonths,
         }),
         correlationId = HttpContext.TraceIdentifier,
     };

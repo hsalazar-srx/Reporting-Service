@@ -179,6 +179,14 @@ public sealed class WorkbenchStore(string databasePath, int busyTimeoutSeconds =
                 Count     INTEGER NOT NULL,
                 PRIMARY KEY (CountDate, Division, Buyer, Kind, Bucket));
 
+            -- How many months of MO starts the MSP file behind a backfilled day held (NULL = the name did not say).
+            -- A day the sync wrote has no row here: its range is read from the file the sync applied (SyncRun).
+            CREATE TABLE IF NOT EXISTS DailyScope (
+                CountDate   TEXT NOT NULL,
+                Division    TEXT NOT NULL,
+                RangeMonths INTEGER,
+                PRIMARY KEY (CountDate, Division));
+
             -- Notes against a PPW planned buy, kept per warehouse + item so they survive renumbering.
             CREATE TABLE IF NOT EXISTS PlannedBuyEntry (
                 Warehouse     TEXT NOT NULL,
@@ -583,6 +591,9 @@ public sealed class WorkbenchStore(string databasePath, int busyTimeoutSeconds =
         var date = Day(day);
         connection.Execute("DELETE FROM DailyCount WHERE CountDate = @date AND Division = @division;",
             new { date, division }, transaction);
+        // A day the sync writes takes its range from the file the sync applied, not from an earlier backfill.
+        connection.Execute("DELETE FROM DailyScope WHERE CountDate = @date AND Division = @division;",
+            new { date, division }, transaction);
         connection.Execute("""
             INSERT INTO DailyCount (CountDate, Division, Buyer, Kind, Bucket, Count)
             VALUES (@date, @division, @Buyer, @Kind, @Bucket, @Count);
@@ -604,7 +615,8 @@ public sealed class WorkbenchStore(string databasePath, int busyTimeoutSeconds =
     /// Adds a day's figures only if the day has none, and says whether it did. The check and the insert are one
     /// transaction, so figures written meanwhile (by the sync) are never replaced: a backfill only fills gaps.
     /// </summary>
-    public bool AddDailyCountsIfAbsent(DateOnly day, string division, IReadOnlyCollection<DailyCountRow> rows)
+    public bool AddDailyCountsIfAbsent(
+        DateOnly day, string division, IReadOnlyCollection<DailyCountRow> rows, int? rangeMonths = null)
     {
         using var connection = Open();
         using var transaction = connection.BeginTransaction();
@@ -619,8 +631,42 @@ public sealed class WorkbenchStore(string databasePath, int busyTimeoutSeconds =
             VALUES (@date, @division, @Buyer, @Kind, @Bucket, @Count);
             """,
             rows.Select(r => new { date, division, r.Buyer, r.Kind, r.Bucket, r.Count }), transaction);
+        connection.Execute("""
+            INSERT INTO DailyScope (CountDate, Division, RangeMonths) VALUES (@date, @division, @rangeMonths)
+            ON CONFLICT (CountDate, Division) DO UPDATE SET RangeMonths = excluded.RangeMonths;
+            """, new { date, division, rangeMonths }, transaction);
         transaction.Commit();
         return true;
+    }
+
+    /// <summary>
+    /// How many months of MO starts each day's MSP file held, for the days from <paramref name="from"/> to
+    /// <paramref name="to"/> that have a source for it (null = the file name did not say). A backfilled day has it stored;
+    /// a day the sync wrote has it read from the file the sync applied that day (the latest, if there were several).
+    /// </summary>
+    public IReadOnlyDictionary<DateOnly, int?> ReadDailyScopes(string division, DateOnly from, DateOnly to)
+    {
+        var parameters = new { division, from = Day(from), to = Day(to) };
+        using var connection = Open();
+
+        var scopes = new Dictionary<DateOnly, int?>();
+        foreach (var run in connection.Query<(string RunDate, string FileName)>("""
+                     SELECT RunDate, FileName FROM SyncRun
+                      WHERE Division = @division AND Result = 'Applied' AND RunDate BETWEEN @from AND @to
+                      ORDER BY Id;
+                     """, parameters))
+        {
+            var day = DateOnly.ParseExact(run.RunDate, "yyyy-MM-dd", CultureInfo.InvariantCulture);
+            scopes[day] = MspOutputFileName.TryParse(run.FileName, out var name) ? name!.MonthsAhead(day) : null;
+        }
+
+        foreach (var stored in connection.Query<(string CountDate, long? RangeMonths)>("""
+                     SELECT CountDate, RangeMonths FROM DailyScope
+                      WHERE Division = @division AND CountDate BETWEEN @from AND @to;
+                     """, parameters))
+            scopes[DateOnly.ParseExact(stored.CountDate, "yyyy-MM-dd", CultureInfo.InvariantCulture)] = (int?)stored.RangeMonths;
+
+        return scopes;
     }
 
     /// <summary>

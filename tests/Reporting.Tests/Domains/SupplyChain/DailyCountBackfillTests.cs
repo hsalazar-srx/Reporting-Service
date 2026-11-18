@@ -51,8 +51,10 @@ public sealed class DailyCountBackfillTests : IDisposable
 
     // ---- a fake output folder ------------------------------------------------------------------
 
-    private static string NameFor(DateOnly runDate, string division = Division, string company = "100", string prefix = "MSP", string customer = "") =>
-        $"{prefix}{runDate.AddYears(1):yyyyMMdd}{runDate.AddYears(-2):yyyyMMdd}{division}{company}{customer}.xlsx";
+    /// <summary>MSP's file name: the range reaches <paramref name="monthsAhead"/> months past the run date (12 is today's daily run).</summary>
+    private static string NameFor(DateOnly runDate, string division = Division, string company = "100", string prefix = "MSP", string customer = "",
+        int monthsAhead = 12) =>
+        $"{prefix}{runDate.AddMonths(monthsAhead):yyyyMMdd}{runDate.AddYears(-2):yyyyMMdd}{division}{company}{customer}.xlsx";
 
     private string Add(DateOnly writeDate, Func<MspOutputFile> content, string? name = null, TimeOnly? at = null)
     {
@@ -200,6 +202,41 @@ public sealed class DailyCountBackfillTests : IDisposable
         report.Days.Should().ContainSingle().Which.File.Should().Be(early);
         _reads.Should().Equal(early);
         Total(Figures(day), DailyCountRow.OpenKind, DailyCountRow.OpenBucket).Should().Be(2);
+    }
+
+    // ---- the range each day's file was run with -------------------------------------------------
+    // MSP's end date (ToDateMonths in its mailer config) decides how many months of MO starts a file holds: 6 until
+    // early Nov 2026, 12 since. The days are all backfilled, none dropped, but each is recorded with its range so
+    // the Dashboard can show where it changed instead of letting the step read as backlog growth.
+
+    [Fact]
+    public void Run_RecordsHowFarAheadEachDaysFileReached_AndLeavesAnUnclearOneUnknown()
+    {
+        var older = new DateOnly(2026, 11, 3);
+        var odd = new DateOnly(2026, 11, 9);
+        var current = new DateOnly(2026, 11, 10);
+        Add(older, () => new MspOutputFile([], [Line("A")]), name: NameFor(older, monthsAhead: 6));
+        Add(odd, () => new MspOutputFile([], [Line("A")]),
+            name: $"MSP{odd.AddMonths(12).AddDays(20):yyyyMMdd}{odd.AddYears(-2):yyyyMMdd}D100.xlsx");   // 20 days off: not a whole range
+        AddDay(current, Line("A"));
+        var expected = new Dictionary<DateOnly, int?> { [older] = 6, [odd] = null, [current] = 12 };
+
+        var report = Backfill().Run(Division, 26, dryRun: false, 20);
+
+        report.Days.ToDictionary(d => d.Day, d => d.RangeMonths).Should().BeEquivalentTo(expected);
+        _store.ReadDailyScopes(Division, older, current).Should().BeEquivalentTo(expected);
+    }
+
+    [Fact]
+    public void DryRun_ReportsTheRangeToo_AndStoresNothing()
+    {
+        var day = new DateOnly(2026, 11, 3);
+        Add(day, () => new MspOutputFile([], [Line("A")]), name: NameFor(day, monthsAhead: 6));
+
+        var report = Backfill().Run(Division, 26, dryRun: true, 20);
+
+        report.Days.Should().ContainSingle().Which.RangeMonths.Should().Be(6);
+        _store.ReadDailyScopes(Division, day, day).Should().BeEmpty();
     }
 
     // ---- dry run, batches ----------------------------------------------------------------------

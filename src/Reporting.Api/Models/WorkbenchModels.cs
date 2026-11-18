@@ -168,9 +168,11 @@ public sealed class TrendRequest
 /// <summary>
 /// One day of the trend. Cards is keyed like the summary (noPo, overdueToOrder, ng, awaitingConfirmation,
 /// notUpdated); a value is null when that day's figures were written while MOVEX could not be read, so the chart
-/// shows a gap rather than a zero.
+/// shows a gap rather than a zero. RangeMonths is how many months of MO starts the day's MSP file held (6 until early
+/// Nov 2026, 12 since; null when unknown): where it changes, the figures either side are not comparable, so the
+/// Dashboard marks the change rather than letting the step read as the backlog growing.
 /// </summary>
-public sealed record TrendDayDto(DateOnly Date, int OpenLines, IReadOnlyDictionary<string, int?> Cards);
+public sealed record TrendDayDto(DateOnly Date, int OpenLines, IReadOnlyDictionary<string, int?> Cards, int? RangeMonths);
 
 /// <summary>The days that have figures in the window, oldest first, for what the caller may see. Days without a sync are absent.</summary>
 public sealed record TrendResponse(IReadOnlyList<TrendDayDto> Days, string CorrelationId);

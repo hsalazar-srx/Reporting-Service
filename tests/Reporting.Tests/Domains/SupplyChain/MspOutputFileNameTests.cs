@@ -48,6 +48,67 @@ public sealed class MspOutputFileNameTests
         name!.Prefix.Should().Be(prefix);
     }
 
+    // ---- how far ahead the run reaches ------------------------------------------------------------
+    // The to date is run date + ToDateMonths from the legacy MailerConfig\*.conf (MSPMailer.php:75-83), so the file
+    // name says how many months of MO starts the file holds: 6 until early Nov 2026, 12 since (verified on the live
+    // MSPMelb.conf, 2026-11-18). Files with a different range are not comparable line for line.
+
+    [Theory]
+    [InlineData("MSP2027050220241102D100.xlsx", "2026-11-02", 6)]
+    [InlineData("MSP2027110620241106D100.xlsx", "2026-11-06", 12)]
+    [InlineData("MSP2028110620241106D100.xlsx", "2026-11-06", 24)]
+    [InlineData("MSP2026103020240730D100.xlsx", "2026-07-30", 3)]
+    public void MonthsAhead_IsTheWholeMonthsBetweenTheRunDateAndTheToDate(string file, string runDate, int expected)
+    {
+        MspOutputFileName.TryParse(file, out var name).Should().BeTrue();
+
+        name!.MonthsAhead(DateOnly.Parse(runDate)).Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData(-1)]   // a run that crossed midnight carries the day it started
+    [InlineData(0)]
+    [InlineData(1)]
+    public void MonthsAhead_AllowsTheToDateToBeADayOff(int offsetDays)
+    {
+        var run = new DateOnly(2026, 11, 10);
+        var file = $"MSP{run.AddMonths(12).AddDays(offsetDays):yyyyMMdd}{run.AddYears(-2):yyyyMMdd}D100.xlsx";
+        MspOutputFileName.TryParse(file, out var name).Should().BeTrue();
+
+        name!.MonthsAhead(run).Should().Be(12);
+    }
+
+    [Theory]
+    [InlineData(2)]
+    [InlineData(-2)]
+    [InlineData(15)]
+    public void MonthsAhead_IsUnknown_WhenTheToDateIsNotAWholeNumberOfMonthsAway(int offsetDays)
+    {
+        var run = new DateOnly(2026, 11, 10);
+        var file = $"MSP{run.AddMonths(12).AddDays(offsetDays):yyyyMMdd}{run.AddYears(-2):yyyyMMdd}D100.xlsx";
+        MspOutputFileName.TryParse(file, out var name).Should().BeTrue();
+
+        name!.MonthsAhead(run).Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("MSP2027030320240831D100.xlsx", "2026-08-31", 6)]    // PHP: 31 Aug + 6 months overflows to 3 Mar (Feb has 28 days)
+    [InlineData("MSP2027033120240831D100.xlsx", "2026-08-31", 7)]    // 31 Aug + 7 months is 31 Mar
+    public void MonthsAhead_FollowsPhpAtTheEndOfAMonth(string file, string runDate, int expected)
+    {
+        MspOutputFileName.TryParse(file, out var name).Should().BeTrue();
+
+        name!.MonthsAhead(DateOnly.Parse(runDate)).Should().Be(expected);
+    }
+
+    [Fact]
+    public void MonthsAhead_IsUnknown_ForAToDateBeforeTheRunDate()
+    {
+        MspOutputFileName.TryParse("MSP2026010120240101D100.xlsx", out var name).Should().BeTrue();
+
+        name!.MonthsAhead(new DateOnly(2026, 11, 10)).Should().BeNull();
+    }
+
     [Theory]
     [InlineData("PPW Horizontal - WW45_021126.xlsx")]  // the PPW mailer's files share the folder
     [InlineData("XYZ2027050320241103D100.xlsx")]       // unknown prefix
