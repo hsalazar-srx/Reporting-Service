@@ -26,7 +26,8 @@ public sealed class WorkbenchRowsService(
     IOkNgPolicy policy,
     string? company,
     ILogger<WorkbenchRowsService> logger,
-    TimeProvider? time = null)
+    TimeProvider? time = null,
+    PoActionsService? poActions = null)
 {
     private readonly TimeProvider _time = time ?? TimeProvider.System;
 
@@ -40,7 +41,9 @@ public sealed class WorkbenchRowsService(
             var scoped = query with { OwnerCodes = OwnerCodesFor(caller) };
             var page = store.QueryLines(scoped);
             var (found, available) = await LookUpAsync(page.Lines, refresh, cancellationToken).ConfigureAwait(false);
-            return new RowsResult(page.Lines.Select(l => Join(l, found, available)).ToList(), page.Total, available);
+            var joined = page.Lines.Select(l => Join(l, found, available)).ToList();
+            return new RowsResult(await WithActionsAsync(query.Division, joined, refresh, cancellationToken).ConfigureAwait(false),
+                page.Total, available);
         }
 
         // The Gone card is the one place gone lines are wanted whatever the caller asked for.
@@ -58,7 +61,42 @@ public sealed class WorkbenchRowsService(
             .ToList();
         var effective = query with { OwnerCodes = null };
         var rows = matching.Skip((effective.EffectivePage - 1) * effective.EffectivePageSize).Take(effective.EffectivePageSize).ToList();
-        return new RowsResult(rows, matching.Count, all.LiveAvailable);
+        return new RowsResult(await WithActionsAsync(query.Division, rows, refresh, cancellationToken).ConfigureAwait(false),
+            matching.Count, all.LiveAvailable);
+    }
+
+    /// <summary>
+    /// Adds the supplier report's action to the shown rows whose PO line is open (one read of the division's open PO
+    /// lines, shared through the live cache). Only the page is enriched, so the summary and cards never pay for it.
+    /// If the actions cannot be read the rows come back without them: they are extra, not needed to work the line.
+    /// </summary>
+    private async Task<IReadOnlyList<WorkbenchRow>> WithActionsAsync(
+        string division, IReadOnlyList<WorkbenchRow> rows, bool refresh, CancellationToken cancellationToken)
+    {
+        if (poActions is null) return rows;
+
+        var references = rows
+            .Select(r => PoLineRef.TryParse(r.Line.PoLine, out var reference) ? (PoLineRef?)reference : null)
+            .Where(r => r is not null).Select(r => r!.Value).Distinct().ToList();
+        if (references.Count == 0) return rows;
+
+        IReadOnlyDictionary<PoLineRef, PoActionRow> found;
+        try
+        {
+            found = await poActions.ByPoLineAsync(division, references, refresh, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            logger.LogWarning(e, "[WorkbenchRows] Open PO actions could not be read for division {Division}; rows shown without them",
+                division);
+            return rows;
+        }
+
+        return rows
+            .Select(r => PoLineRef.TryParse(r.Line.PoLine, out var reference) && found.TryGetValue(reference, out var action)
+                ? r with { PoAction = action }
+                : r)
+            .ToList();
     }
 
     /// <summary>

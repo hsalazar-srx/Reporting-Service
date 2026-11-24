@@ -94,8 +94,16 @@ public sealed class RowsRequest
 public sealed record LiveDto(string State, string? PoStatus, DateOnly? Eta, DateOnly? RequestedDate);
 
 /// <summary>
+/// The weekly supplier action report's action for an MSP row's PO line: the fixed code, its name, MRP's new required
+/// date, the report's AM column, and how many more MRP entries MOVEX holds for the line.
+/// </summary>
+public sealed record MspRowPoActionDto(
+    string Action, string ActionName, DateOnly? NewRequiredDate, string? ReportAm, int OtherMrpEntries);
+
+/// <summary>
 /// One Workbench line: the MSP columns, the person's entry, the live PO fields and OK/NG. OkNg is "OK" or "NG",
-/// or null when it cannot be known (MOVEX unreachable and the line is not Received).
+/// or null when it cannot be known (MOVEX unreachable and the line is not Received). PoAction is the supplier
+/// report's action when the line's PO line is open, else null.
 /// </summary>
 public sealed record WorkbenchRowDto(
     string LineKey,
@@ -116,7 +124,8 @@ public sealed record WorkbenchRowDto(
     DateOnly? ClosedDate,
     LineEntryDto Entry,
     LiveDto Live,
-    string? OkNg);
+    string? OkNg,
+    MspRowPoActionDto? PoAction = null);
 
 /// <summary>
 /// A page of rows. Total counts the rows matching across all pages (after the OK/NG filter, if one was given).
@@ -176,3 +185,143 @@ public sealed record TrendDayDto(DateOnly Date, int OpenLines, IReadOnlyDictiona
 
 /// <summary>The days that have figures in the window, oldest first, for what the caller may see. Days without a sync are absent.</summary>
 public sealed record TrendResponse(IReadOnlyList<TrendDayDto> Days, string CorrelationId);
+
+// ---- PPW planned buys -------------------------------------------------------------------------------
+
+/// <summary>Query string of GET api/v1/supplychain/workbench/planned-buys. Only <c>division</c> is required.</summary>
+public sealed class PlannedBuysRequest
+{
+    /// <summary>Division, e.g. D for Melbourne. Needs a window in <c>PlannedBuys:WindowDays</c>.</summary>
+    public string? Division { get; set; }
+    public string? Buyer { get; set; }
+
+    /// <summary>Text found in the item, its name, the warehouse, the supplier, the MPN, the plan order or a customer.</summary>
+    public string? Search { get; set; }
+    public string? Category { get; set; }
+
+    /// <summary>Only buys due within the division's window: Stargile's plain PPW view ("Due within 14 days").</summary>
+    public bool WithinWindowOnly { get; set; }
+
+    /// <summary>A PlannedBuySort name; default releaseDate.</summary>
+    public string? Sort { get; set; }
+    public bool Descending { get; set; }
+
+    /// <summary>The Refresh button: read MOVEX again instead of using what was read in the last minute.</summary>
+    public bool Refresh { get; set; }
+    public int Page { get; set; } = 1;
+    public int PageSize { get; set; } = Reporting.Infrastructure.Domains.SupplyChain.Workbench.LineQuery.DefaultPageSize;
+}
+
+/// <summary>
+/// One PPW planned buy: the columns of Stargile's PPW export, the customers whose open MOs use the item (as MSP names
+/// them), whether it is shown because of a long-window customer, and the note kept against its warehouse + item.
+/// WithinWindow is true when it is due within the division's window (what Stargile's PPW shows), false when it is
+/// shown only for a long-window customer.
+/// </summary>
+public sealed record PlannedBuyRowDto(
+    string LineKey,
+    string Division,
+    string Facility,
+    string Warehouse,
+    string Item,
+    string? ItemName,
+    long PlanOrder,
+    int PlanSub,
+    int PlanSub2,
+    string? ActionMessage,
+    decimal? ShortageQty,
+    DateOnly? PlanDate,
+    DateOnly? ReleaseDate,
+    decimal? PlanQty,
+    string? Status,
+    string? WarningMessage,
+    string? Supplier,
+    string? SupplierName,
+    string? OurReference,
+    string? Currency,
+    decimal? PurchasePrice,
+    string? GoodsReceivingMethod,
+    DateOnly? AlternatePlanDate,
+    decimal? CostPrice,
+    string? ExternalInstruction,
+    string? Mpn,
+    string? Text,
+    string? Buyer,
+    IReadOnlyList<string> Customers,
+    string? LongWindowCustomer,
+    bool WithinWindow,
+    LineEntryDto Entry);
+
+/// <summary>
+/// A page of planned buys. WindowDays is the division's window, for the screen's wording ("Due within 14 days").
+/// LiveAvailable is false when MOVEX could not be read; there are then no rows, since none are stored.
+/// </summary>
+public sealed record PlannedBuysResponse(
+    IReadOnlyList<PlannedBuyRowDto> Rows, int Total, int Page, int PageSize, int WindowDays, bool LiveAvailable,
+    string CorrelationId);
+
+// ---- Open PO actions --------------------------------------------------------------------------------
+
+/// <summary>Query string of GET api/v1/supplychain/workbench/po-actions. Only <c>division</c> is required.</summary>
+public sealed class PoActionsRequest
+{
+    public string? Division { get; set; }
+    public string? Buyer { get; set; }
+
+    /// <summary>Text found in the PO line, item, its description, supplier or warehouse.</summary>
+    public string? Search { get; set; }
+    public string? Category { get; set; }
+
+    /// <summary>Action codes to show, comma-separated (e.g. DEFER,CONFIRM). Empty = every action.</summary>
+    public string? Actions { get; set; }
+
+    /// <summary>A PoActionSort name; default poLine.</summary>
+    public string? Sort { get; set; }
+    public bool Descending { get; set; }
+    public bool Refresh { get; set; }
+    public int Page { get; set; } = 1;
+    public int PageSize { get; set; } = Reporting.Infrastructure.Domains.SupplyChain.Workbench.LineQuery.DefaultPageSize;
+}
+
+/// <summary>
+/// One open PO line with the weekly supplier action report's action (same rules, same names), MRP's own action
+/// message, and the note kept against the PO line. Action is the fixed code (CANCEL, CONFIRM, DEFER, BRING_FORWARD,
+/// NO_ACTION, NOTE_NO_ACTION) and ActionName its name in the report's words. ReportAm is the report's "Action message
+/// (AM)" column (B7, B3, B1 or null). OtherMrpEntries counts further MRP entries MOVEX holds for the line; the entry
+/// with the earliest new required date is the one shown.
+/// </summary>
+public sealed record PoActionRowDto(
+    string LineKey,
+    string PoLine,
+    string Warehouse,
+    string Facility,
+    string Item,
+    string? ItemDescription,
+    decimal? OrderQty,
+    decimal? ReceivedQty,
+    string? Status,
+    DateOnly? OrderSent,
+    DateOnly? RequestedDate,
+    DateOnly? ConfirmedDate,
+    DateOnly? NewRequiredDate,
+    DateOnly? DevConfirmDate,
+    string? Buyer,
+    string? Supplier,
+    int? WorkingDays,
+    string Action,
+    string ActionName,
+    string? ReportAm,
+    string? MrpActionMessage,
+    int OtherMrpEntries,
+    LineEntryDto Entry);
+
+/// <summary>An action the list can be filtered by, in the supplier report's order.</summary>
+public sealed record PoActionTypeDto(string Code, string Name, string? Hint);
+
+/// <summary>
+/// A page of open PO lines. ActionTypes lists every action, for the Action filter. LiveAvailable is false when MOVEX
+/// could not be read; there are then no rows, since none are stored.
+/// </summary>
+public sealed record PoActionsResponse(
+    IReadOnlyList<PoActionRowDto> Rows, int Total, int Page, int PageSize, IReadOnlyList<PoActionTypeDto> ActionTypes,
+    bool LiveAvailable, string CorrelationId);

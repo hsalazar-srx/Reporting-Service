@@ -348,18 +348,54 @@ public sealed class WorkbenchStore(string databasePath, int busyTimeoutSeconds =
     /// Starts a write transaction over one line's entry. It takes the write lock straight away, so the
     /// checks made before saving cannot be overtaken by another writer. Dispose it; commit to keep the changes.
     /// </summary>
-    public EntryTransaction BeginEntryTransaction(string division, string lineKey)
+    public EntryTransaction BeginEntryTransaction(string division, string lineKey) =>
+        BeginEntryTransaction(division, lineKey, liveLine: null, useLiveLine: false);
+
+    /// <summary>
+    /// The same, for a row that has no Line row (a PPW planned buy or an open PO line): <paramref name="liveLine"/> is
+    /// the row as MOVEX holds it now, read by the caller.
+    /// </summary>
+    public EntryTransaction BeginEntryTransaction(string division, string lineKey, LineState? liveLine) =>
+        BeginEntryTransaction(division, lineKey, liveLine, useLiveLine: true);
+
+    private EntryTransaction BeginEntryTransaction(string division, string lineKey, LineState? liveLine, bool useLiveLine)
     {
         var connection = Open();
         try
         {
-            return new EntryTransaction(connection, connection.BeginTransaction(deferred: false), division, lineKey);
+            return new EntryTransaction(connection, connection.BeginTransaction(deferred: false), division, lineKey,
+                useLiveLine, liveLine);
         }
         catch
         {
             connection.Dispose();
             throw;
         }
+    }
+
+    /// <summary>
+    /// The entries written against the given keys in a division, for rows the store does not hold (PPW planned buys,
+    /// open PO lines). Keys with no entry are absent from the answer.
+    /// </summary>
+    public IReadOnlyDictionary<string, LineEntryRecord> ReadEntries(string division, IReadOnlyCollection<string> lineKeys)
+    {
+        var found = new Dictionary<string, LineEntryRecord>(StringComparer.Ordinal);
+        if (lineKeys.Count == 0) return found;
+
+        using var connection = Open();
+        // SQLite allows 32,766 parameters; a division's open PO lines are a few thousand, so chunks of 900 stay far below.
+        foreach (var chunk in lineKeys.Distinct(StringComparer.Ordinal).Chunk(900))
+        {
+            var rows = connection.Query<(string LineKey, string? Category, string? Details, string? PlannersNotes,
+                string? UpdatedBy, string? UpdatedUtc)>("""
+                SELECT LineKey, Category, Details, PlannersNotes, UpdatedBy, UpdatedUtc
+                  FROM LineEntry
+                 WHERE Division = @division AND LineKey IN @keys;
+                """, new { division, keys = chunk });
+            foreach (var r in rows)
+                found[r.LineKey] = new LineEntryRecord(r.Category, r.Details, r.PlannersNotes, r.UpdatedBy, r.UpdatedUtc);
+        }
+        return found;
     }
 
     // ---- Category menu -------------------------------------------------------------------------

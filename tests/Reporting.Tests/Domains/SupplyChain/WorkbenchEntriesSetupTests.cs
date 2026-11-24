@@ -86,6 +86,41 @@ public sealed class WorkbenchEntriesSetupTests : IDisposable
     }
 
     [Fact]
+    public async Task TheLiveRowTypes_AreRegistered_AndWithoutDb2AnswerMovexUnavailable()
+    {
+        var settings = Configured();
+        settings["PlannedBuys:WindowDays:D"] = "14";
+        using var services = Build(settings);
+        services.InitialiseWorkbenchEntries();
+
+        services.GetRequiredService<PlannedBuysOptions>().WindowDaysFor("D").Should().Be(14);
+        var controller = ActivatorUtilities.CreateInstance<WorkbenchLiveRowsController>(services);
+        var http = new DefaultHttpContext();
+        http.Request.Headers[SupplyChainCaller.UserHeader] = @"SRXGLOBAL\amanager";
+        http.Request.Headers[SupplyChainCaller.RoleHeader] = "manager";
+        controller.ControllerContext = new ControllerContext { HttpContext = http };
+
+        var buys = await controller.PlannedBuys(new PlannedBuysRequest { Division = "D" });
+        var actions = await controller.PoActions(new PoActionsRequest { Division = "D" });
+
+        buys.Should().BeAssignableTo<ObjectResult>().Which.Value.Should().BeOfType<PlannedBuysResponse>()
+            .Which.LiveAvailable.Should().BeFalse();
+        actions.Should().BeAssignableTo<ObjectResult>().Which.Value.Should().BeOfType<PoActionsResponse>()
+            .Which.LiveAvailable.Should().BeFalse();
+    }
+
+    [Fact]
+    public void ABadPlannedBuysSection_IsRefusedAtStartup()
+    {
+        var settings = Configured();
+        settings["PlannedBuys:WindowDays:D"] = "0";
+
+        var act = () => Build(settings);
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*PlannedBuys*");
+    }
+
+    [Fact]
     public void RulesAreBoundFromConfiguration()
     {
         using var services = Build(Configured());

@@ -28,19 +28,27 @@ public sealed class EntryTransaction : IDisposable
     private readonly string _division;
     private readonly string _lineKey;
 
-    internal EntryTransaction(SqliteConnection connection, SqliteTransaction transaction, string division, string lineKey)
+    /// <param name="useLiveLine">
+    /// True for a row with no Line row (PPW planned buy, open PO line): <paramref name="liveLine"/>, read from MOVEX by
+    /// the caller, stands in for it. MOVEX is not under this lock, so that check is as of the read (at most the live
+    /// cache window old); everything in the store still is.
+    /// </param>
+    internal EntryTransaction(SqliteConnection connection, SqliteTransaction transaction, string division, string lineKey,
+        bool useLiveLine = false, LineState? liveLine = null)
     {
         _connection = connection;
         _transaction = transaction;
         _division = division;
         _lineKey = lineKey;
 
-        Line = connection
-            .Query<(string? Buyer, long IsMoHeader, string? ClosedDate)>(
-                "SELECT Buyer, IsMoHeader, ClosedDate FROM Line WHERE Division = @division AND LineKey = @lineKey;",
-                new { division, lineKey }, transaction)
-            .Select(l => new LineState(l.Buyer, l.IsMoHeader == 1, l.ClosedDate))
-            .FirstOrDefault();
+        Line = useLiveLine
+            ? liveLine
+            : connection
+                .Query<(string? Buyer, long IsMoHeader, string? ClosedDate)>(
+                    "SELECT Buyer, IsMoHeader, ClosedDate FROM Line WHERE Division = @division AND LineKey = @lineKey;",
+                    new { division, lineKey }, transaction)
+                .Select(l => new LineState(l.Buyer, l.IsMoHeader == 1, l.ClosedDate))
+                .FirstOrDefault();
 
         Current = connection
             .Query<LineEntryRecord>(

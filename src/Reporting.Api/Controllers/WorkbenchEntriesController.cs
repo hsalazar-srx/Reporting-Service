@@ -19,11 +19,15 @@ namespace Reporting.Api.Controllers;
 [Produces("application/json")]
 public sealed class WorkbenchEntriesController(
     WorkbenchStore? store = null, LineEntryService? entries = null, WorkbenchRowsService? rows = null,
-    WorkbenchSummaryService? summary = null, DailyCountService? counts = null)
+    WorkbenchSummaryService? summary = null, DailyCountService? counts = null,
+    PlannedBuysService? plannedBuys = null, PoActionsService? poActions = null)
     : ControllerBase
 {
     /// <summary>Seconds a client is told to wait before saving again when the store is busy.</summary>
     private const int RetryAfterSeconds = 2;
+
+    /// <summary>Seconds a client is told to wait when MOVEX could not be read to check a live row (Polly's break is 30 s).</summary>
+    private const int MovexRetryAfterSeconds = 30;
 
     /// <summary>The longest trend asked for: a year.</summary>
     private const int MaxTrendWeeks = 52;
@@ -86,15 +90,16 @@ public sealed class WorkbenchEntriesController(
     }
 
     /// <summary>
-    /// Changes a line's Category, Details or Planners Notes. What each role may change is in
-    /// <see cref="SupplyChainPermissions"/>; the request is all-or-nothing.
+    /// Changes a row's Category, Details or Planners Notes: an MSP line, a PPW planned buy (<c>PPW|warehouse|item</c>)
+    /// or an open PO line (<c>PO|po.line.sub</c>). What each role may change is in <see cref="SupplyChainPermissions"/>;
+    /// the request is all-or-nothing. For a planned buy or PO line, who holds it is read from MOVEX first.
     /// </summary>
     /// <response code="200">Saved, or nothing to change (`status` says which). Returns the entry.</response>
     /// <response code="400">Identity headers missing, a bad field, a category not on the menu, or text too long.</response>
     /// <response code="403">The caller may not change one of the fields. Nothing was saved.</response>
-    /// <response code="404">No such line, or not one the caller may see.</response>
+    /// <response code="404">No such row, or not one the caller may see.</response>
     /// <response code="409">The screen was stale for a field being changed. Returns who changed it and the current entry.</response>
-    /// <response code="503">The Workbench is not configured, or another save held the lock; retry after the `Retry-After` seconds.</response>
+    /// <response code="503">The Workbench is not configured, MOVEX could not be read for a live row, or another save held the lock; retry after the `Retry-After` seconds.</response>
     [HttpPatch("entry")]
     [ProducesResponseType(typeof(EntrySavedResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status400BadRequest)]
@@ -102,7 +107,7 @@ public sealed class WorkbenchEntriesController(
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(EntryConflictResponse), StatusCodes.Status409Conflict)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status503ServiceUnavailable)]
-    public IActionResult Patch([FromBody] EntryUpdateRequest request)
+    public async Task<IActionResult> Patch([FromBody] EntryUpdateRequest request, CancellationToken cancellationToken = default)
     {
         if (store is null || entries is null) return NotConfigured();
 
@@ -120,8 +125,36 @@ public sealed class WorkbenchEntriesController(
                 $"expected: '{badKey}' is not a field. Use category, details or plannersNotes.");
 
         var who = caller!.WithBuyerCodes(store.BuyerCodesFor(caller.User));
-        var result = entries.Update(who, request.Division.Trim(), request.LineKey.Trim(),
-            new EntryUpdate(request.Category, request.Details, request.PlannersNotes, expected));
+        var division = request.Division.Trim();
+        var lineKey = request.LineKey.Trim();
+        var update = new EntryUpdate(request.Category, request.Details, request.PlannersNotes, expected);
+
+        EntryUpdateResult result;
+        if (LineEntryService.IsLiveKey(lineKey))
+        {
+            // A planned buy or open PO line is not stored: who holds it is what MOVEX says now.
+            Task<LineState?>? find = PlannedBuyKey.TryParse(lineKey, out _, out _)
+                ? plannedBuys?.FindLineAsync(division, lineKey, cancellationToken)
+                : poActions?.FindLineAsync(division, lineKey, cancellationToken);
+            if (find is null) return NotConfigured();
+
+            LineState? liveLine;
+            try
+            {
+                liveLine = await find.ConfigureAwait(false);
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                Response.Headers["Retry-After"] = MovexRetryAfterSeconds.ToString();
+                return Error(503, "MOVEX_UNAVAILABLE",
+                    "MOVEX could not be read to check this row, so nothing was saved. Please try again in a moment.");
+            }
+            result = entries.Update(who, division, lineKey, update, liveLine);
+        }
+        else
+        {
+            result = entries.Update(who, division, lineKey, update);
+        }
 
         return result.Status switch
         {
@@ -264,7 +297,11 @@ public sealed class WorkbenchEntriesController(
         return new WorkbenchRowDto(l.LineKey, l.MoOrder, l.MoStartDate, l.Item, l.Description, l.Supplier, l.Customer,
             l.Buyer, l.Type, l.Status, l.BuyStatus, l.ReqQty, l.QtyShort, l.PlannedDate, l.PoLine, l.ClosedDate,
             ToDto(l.Entry), new LiveDto(row.Live.ToString(), row.PoStatus, row.Eta, row.RequestedDate),
-            row.OkNg?.ToString().ToUpperInvariant());
+            row.OkNg?.ToString().ToUpperInvariant(),
+            row.PoAction is { } action
+                ? new MspRowPoActionDto(action.Action.ActionCode, PoActionMenu.NameOf(action.Action.ActionCode),
+                    action.Action.NewRequiredDate, action.Action.ReportAm, action.OtherMrpEntries)
+                : null);
     }
 
     private static LineEntryDto ToDto(LineEntryRecord? entry) =>
