@@ -108,3 +108,26 @@ Design: RSAI-7 or separate Scheduler Service consuming `/execute` endpoint.
 **Mitigation:** RBAC lives only in `c:\Projects\SM-Portal\config\rbac-config.json`.
 Reporting Service has only `config/report-catalog.json`.
 **Status:** RESOLVED — removed from project structure.
+
+---
+
+## Supply Chain data (MOVEX, MSP, DBSRV), added 2026-11-19
+
+### Gap 16 — MSP's Customer column is not always a customer account
+**Risk:** MSP fills Customer from the customer order when the MO has one, and otherwise from the **item group** text
+of the MO's product (`dbmovex.php:382-387, 671-679`). An item-group text can look like an account name with a
+different suffix. Matching customers by name in MSP files misses most MOs of some customers.
+**Mitigation:** Configure customers by customer number **and** item group; trace from MOVEX
+(`docs/supply-chain/03-ppw-planned-buys.md`). Count at MO level: MSP fills Ref Order only on MO header rows, so
+counting component rows makes every MO look as if it had no customer order (an earlier analysis got this wrong).
+
+### Gap 17 — Two calendar columns share the text "Goods receiving day"
+**Risk:** `CSYCAL` has `CDGDAY` and `CDDDAY`, both described "Goods receiving day", and they differ on 195 days in L.
+DBSRV names replicated columns after that text, so the replica's `[Goods receiving day]` cannot be mapped by name.
+**Mitigation:** `CDDDAY`, established by column position, type and equal per-division totals
+(`docs/supply-chain/04-open-po-actions.md`). Check by totals whenever porting a DBSRV query.
+
+### Gap 18 — MITPLO stores PO line and subline as one number
+**Risk:** `MITPLO.MORIDL` = PO line × 1000 + subline for order category 251. Joining on line alone matches nothing.
+One PO line can also have two category-251 rows.
+**Mitigation:** join `MORIDL = IBPNLI * 1000 + IBPNLS` with `MOORCA = '251'`; choose one row per PO line.
