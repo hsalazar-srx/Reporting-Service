@@ -68,7 +68,9 @@ public sealed class ReportCatalogFileTests
         // If a sheet is renamed in code, the help must follow — otherwise it describes a sheet that is not there.
         using var provider = await LoadAsync();
         var report = (await provider.GetByIdAsync("finance.inventory-valuation"))!;
-        var run = new InventoryValuationRun("100", "MVXCDTA", ["D01"], null, null, [], "D", "99", 6.8m);
+        var run = new InventoryValuationRun(
+            "100", "MVXCDTA", ["D01"], null, null, [], "D", "99", 6.8m,
+            new DateTime(2026, 10, 14));
         var workbook = InventoryValuationWorkbook.Build(report.Id, [], run, DateTime.UtcNow);
 
         var helped = report.Help!.Sections.Single(s => s.Title == "The four sheets").Items.Select(i => i.Term);
@@ -223,13 +225,16 @@ public sealed class ReportCatalogFileTests
     }
 
     [Fact]
-    public async Task InventoryValuation_HasNoRevaluationDate()
+    public async Task InventoryValuation_HasValuationDateThatDefaultsToToday()
     {
         using var provider = await LoadAsync();
         var report = (await provider.GetByIdAsync("finance.inventory-valuation"))!;
 
-        report.Parameters.Should().NotContain(p => p.Name == "revalueAtDate");
-        report.Description.Should().NotContain("choose");
+        var valuationDate = report.Parameters.Single(p => p.Name == "valuationDate");
+        valuationDate.Type.Should().Be("date");
+        valuationDate.Required.Should().BeFalse();
+        valuationDate.DefaultValue.Should().BeNull();
+        valuationDate.DisplayName.Should().Be("Valuation date");
     }
 
     [Fact]

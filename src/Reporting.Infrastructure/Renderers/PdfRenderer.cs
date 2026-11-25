@@ -100,7 +100,8 @@ public sealed class PdfRenderer : IRenderer
         frReport.Export(export, stream);
         var bytes = stream.ToArray();
 
-        var fileName = $"{report.Id}-{dataSet.ExecutedAtUtc:yyyy-MM-dd}.pdf";
+        var fileDate = dataSet.AsAtDate?.Date ?? dataSet.ExecutedAtUtc.Date;
+        var fileName = $"{report.Id}-{fileDate:yyyy-MM-dd}.pdf";
 
         return Task.FromResult(new ReportOutput
         {

@@ -38,7 +38,8 @@ public sealed class InventoryValuationWorkbookTests
         Company: "100", Schema: "MVXCDTA", Warehouses: ["D01", "D27"],
         ItemNumber: null, ItemGroup: null,
         BookRates: [new BookRate("EUR", 0.610000m, 0.610000m), new BookRate("USD", 0.725000m, 0.700000m)],
-        RateDivision: "D", SpotRateType: "99", MaterialOverheadPercent: 68m);
+        RateDivision: "D", SpotRateType: "99", MaterialOverheadPercent: 68m,
+        ValuationDate: new DateTime(2026, 10, 14));
 
     private static ReportDataSet Build() =>
         InventoryValuationWorkbook.Build(InventoryValuationFetcher.Id, Layers, Run, RunAt);
@@ -56,6 +57,7 @@ public sealed class InventoryValuationWorkbookTests
         var workbook = Build();
 
         workbook.ExecutedAtUtc.Should().Be(RunAt);
+        workbook.AsAtDate.Should().Be(Run.ValuationDate);
         workbook.Columns.Should().Contain("Value at acquisition rate");
         workbook.SubReports.Select(s => s.SectionLabel)
             .Should().Equal("FIFO Layers", "Reconciliation", "Assumptions");
@@ -231,7 +233,8 @@ public sealed class InventoryValuationWorkbookTests
 
         text.Should().Contain("Company: 100")
             .And.Contain("Warehouses: D01, D27")
-            .And.Contain("Revaluation rate: Latest available spot rate (type 99)")
+            .And.Contain("Valuation date: 2026-10-14")
+            .And.Contain("Revaluation rate: Latest available spot rate on or before the valuation date (type 99)")
             .And.Contain("Book rate USD: 0.725 (entered; page default 0.70)")
             .And.Contain("Book rate EUR: 0.61 (page default)")
             .And.Contain("Spot rate type 99")

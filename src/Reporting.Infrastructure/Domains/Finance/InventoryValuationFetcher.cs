@@ -11,7 +11,8 @@ namespace Reporting.Infrastructure.Domains.Finance;
 
 /// <summary>
 /// Inventory Valuation — FIFO layer unwind of the WAC history (FCAAVP), valued at the spot rate on
-/// each layer's WAC recalculation date and at the latest spot rate, with Movex WAC and standard cost
+/// each layer's WAC recalculation date and at the latest spot rate on or before the valuation date,
+/// with Movex WAC and standard cost
 /// for reconciliation, plus material overhead.
 ///
 /// Report: finance.inventory-valuation
@@ -39,6 +40,7 @@ public sealed class InventoryValuationFetcher : Db2DirectFetcher
 
     private const string BookRatePrefix = "bookRate";
     private const string OverheadParameter = "materialOverheadPercent";
+    private const string ValuationDateParameter = "valuationDate";
 
     // Sanity limits on typed numbers. Rates are foreign currency per 1 AUD (JPY is about 93).
     private const decimal MaxBookRate = 100_000m;
@@ -92,6 +94,7 @@ public sealed class InventoryValuationFetcher : Db2DirectFetcher
         IReadOnlyDictionary<string, string?> parameters)
     {
         var (bookRates, overheadPercent) = ReadRatesAndOverhead(report, parameters);
+        var valuationDate = ReadValuationDate(report, parameters);
 
         var (company, schema) = _companySchemas.Resolve(Value(parameters, "companyCode"));
         var warehouses = ParseWarehouses(report, Value(parameters, "warehouses"));
@@ -108,6 +111,7 @@ public sealed class InventoryValuationFetcher : Db2DirectFetcher
                 case "CONO":           return company;                      // validated digits
                 case "RATE_DIVISION":  return _options.RateDivision;        // validated short code
                 case "SPOT_RATE_TYPE": return _options.SpotRateType;
+                case "VALUATION_DATE": return MovexDateConverter.ToMovexInt(valuationDate).ToString(CultureInfo.InvariantCulture);
                 case "BOOK_RATE":      return BookRateCase(arg, bookRates);
                 case "WAREHOUSES":
                     values.AddRange(warehouses);
@@ -125,7 +129,7 @@ public sealed class InventoryValuationFetcher : Db2DirectFetcher
         });
 
         return new InventoryValuationQuery(sql, values, company, schema, warehouses, itemNumber, itemGroup,
-            bookRates, overheadPercent, _options);
+            bookRates, overheadPercent, valuationDate, _options);
     }
 
     protected override async Task<ReportDataSet> FetchCoreAsync(
@@ -270,6 +274,38 @@ public sealed class InventoryValuationFetcher : Db2DirectFetcher
             ? n
             : null;
 
+    private static DateTime ReadValuationDate(
+        ReportDefinition report,
+        IReadOnlyDictionary<string, string?> parameters)
+    {
+        var param = report.Parameters.FirstOrDefault(p => p.Name == ValuationDateParameter)
+            ?? throw new InvalidOperationException(
+                $"Catalog entry '{report.Id}' defines no '{ValuationDateParameter}' parameter.");
+
+        var raw = Value(parameters, ValuationDateParameter);
+        if (raw is null)
+            return DateTime.Today;
+
+        if (!DateTime.TryParseExact(
+                raw,
+                "yyyy-MM-dd",
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.None,
+                out var date))
+        {
+            throw new ReportValidationException(Id,
+                [$"{param.DisplayName} must be a valid date in yyyy-MM-dd format (got '{raw}')"]);
+        }
+
+        if (date.Date > DateTime.Today)
+        {
+            throw new ReportValidationException(Id,
+                [$"{param.DisplayName} cannot be after today ({DateTime.Today:yyyy-MM-dd})."]);
+        }
+
+        return date.Date;
+    }
+
     private static string? Value(IReadOnlyDictionary<string, string?> parameters, string key) =>
         parameters.TryGetValue(key, out var v) && !string.IsNullOrWhiteSpace(v) ? v.Trim() : null;
 }
@@ -285,10 +321,11 @@ public sealed record InventoryValuationQuery(
     string? ItemGroup,
     IReadOnlyList<BookRate> BookRates,
     decimal MaterialOverheadPercent,
+    DateTime ValuationDate,
     InventoryValuationOptions Options)
 {
     public InventoryValuationRun ToRun() => new(Company, Schema, Warehouses, ItemNumber, ItemGroup,
-        BookRates, Options.RateDivision, Options.SpotRateType, MaterialOverheadPercent);
+        BookRates, Options.RateDivision, Options.SpotRateType, MaterialOverheadPercent, ValuationDate);
 }
 
 /// <summary>What a valuation run was produced with — recorded on the Assumptions sheet.</summary>
@@ -301,4 +338,5 @@ public sealed record InventoryValuationRun(
     IReadOnlyList<BookRate> BookRates,
     string RateDivision,
     string SpotRateType,
-    decimal MaterialOverheadPercent);
+    decimal MaterialOverheadPercent,
+    DateTime ValuationDate);

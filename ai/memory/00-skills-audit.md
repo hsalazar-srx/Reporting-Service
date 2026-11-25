@@ -98,3 +98,4 @@ This audit was completed BEFORE creating any `src/` files — ROI: 20x-28x.
 | Date | Change | Skills |
 |---|---|---|
 | 2026-11-03 | Made `JsonReportCatalogProvider` reload tests deterministic (ADR-011): reload made `internal` and called directly from tests; no production behaviour change | `data/reporting-integration` v1.0 (already referenced in the class); no new skill needed |
+| 2026-11-25 | Added an inclusive valuation-date cutoff to Inventory Valuation: defaults to today in the portal and fetcher, reconstructs stock by reversing FCAAVP receipts after the cutoff, and applies the cutoff to FCAAVP and CCURRA reads | `data/reporting-integration` v1.0, `integration/movex-db2-data-source` v1.0 |

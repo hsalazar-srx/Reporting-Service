@@ -38,6 +38,11 @@ public sealed class InventoryValuationFetcherTests
                 Name = "warehouses", DisplayName = "Warehouses", Type = "multiselect", Required = false,
                 AllowedValues = ["D01", "D27", "050", "MRB"]
             },
+            new ReportParameter
+            {
+                Name = "valuationDate", DisplayName = "Valuation date", Type = "date",
+                Required = false
+            },
             RateParameter("EUR", "0.61"),
             RateParameter("USD", "0.70"),
             new ReportParameter
@@ -133,7 +138,7 @@ public sealed class InventoryValuationFetcherTests
     [Fact]
     public void BuildQuery_AllFilters_ParametersFollowPlaceholderOrder()
     {
-        // Text order: Part A warehouses, Part A filters, Part B warehouses, Part B filters.
+        // Warehouse, item and item-group filters are present in both union halves.
         var query = Build(
             ("warehouses", "D01,050"),
             ("itemNumber", " DC100018 "),
@@ -147,13 +152,61 @@ public sealed class InventoryValuationFetcherTests
     }
 
     [Fact]
-    public void BuildQuery_HasNoRevaluationDate_RevaluationIsAlwaysTheLatestSpotRate()
+    public void BuildQuery_BlankValuationDate_UsesToday()
     {
-        // The report page no longer offers a revaluation date; a leftover value is ignored.
-        var query = Build(("revalueAtDate", "2026-09-30"));
+        var before = DateTime.Today;
+        var query = Build(("valuationDate", " "));
+        var after = DateTime.Today;
 
-        query.Sql.Should().NotContain("CUCUTD <= ?").And.NotContain("REVALUE");
-        query.Parameters.Should().NotContain(20260930);
+        query.ValuationDate.Should().BeOnOrAfter(before);
+        query.ValuationDate.Should().BeOnOrBefore(after);
+    }
+
+    [Fact]
+    public void BuildQuery_EnteredValuationDate_IsUsedForAsOfStockHistoryAndRevaluationRates()
+    {
+        var query = Build(("valuationDate", "2026-09-30"));
+
+        query.ValuationDate.Should().Be(new DateTime(2026, 9, 30));
+        query.Sql.Should().Contain("A7TRDT <= 20260930");
+        query.Sql.Should().Contain("A7TRDT > 20260930");
+        query.Sql.Should().Contain("CUCUTD <= 20260930");
+        query.Sql.Should().NotContain("A7TRDT <= 99999999");
+    }
+
+    [Fact]
+    public void BuildQuery_AsOfStockUsesDerivedSnapshots_NotRepeatedScalarSubqueries()
+    {
+        var sql = Build(("valuationDate", "2026-09-30")).Sql;
+
+        Regex.Matches(sql, @"IB\.MBSTQT - COALESCE\(SUM\(AV3\.A7TRQT\), 0\)").Count.Should().Be(2);
+        sql.Should().Contain("FROM (").And.Contain("FCAAVP AV3");
+        Regex.Matches(sql, @"SELECT SUM\(AV3\.A7TRQT\)").Count.Should().Be(0);
+        Regex.Matches(sql, @"IB\.MBSTAT\s*=\s*'20'").Count.Should().Be(2);
+    }
+
+    [Theory]
+    [InlineData("30-09-2026")]
+    [InlineData("2026/09/30")]
+    [InlineData("not-a-date")]
+    public void BuildQuery_InvalidValuationDate_IsRejectedByName(string entered)
+    {
+        var act = () => Build(("valuationDate", entered));
+
+        act.Should().Throw<ReportValidationException>()
+            .Which.Errors.Should().ContainSingle()
+            .Which.Should().Contain("Valuation date");
+    }
+
+    [Fact]
+    public void BuildQuery_FutureValuationDate_IsRejected()
+    {
+        var future = DateTime.Today.AddDays(1).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        var act = () => Build(("valuationDate", future));
+
+        act.Should().Throw<ReportValidationException>()
+            .Which.Errors.Should().ContainSingle()
+            .Which.Should().Contain("after today");
     }
 
     [Fact]
@@ -315,7 +368,10 @@ public sealed class InventoryValuationFetcherTests
         var halves = Build().Sql.Split("UNION ALL");
 
         halves.Should().HaveCount(2);
-        var partA = TopLevelColumns(halves[0]);
+        var baseColumn = halves[0].IndexOf("BASE.WAREHOUSE", StringComparison.Ordinal);
+        var partAStart = halves[0].LastIndexOf("SELECT", baseColumn, StringComparison.Ordinal);
+        partAStart.Should().BeGreaterThanOrEqualTo(0);
+        var partA = TopLevelColumns(halves[0][partAStart..]);
         var partB = TopLevelColumns(halves[1]);
 
         partA.Should().HaveCount(26);   // Karen's 25 columns + VALUE_SOURCE
