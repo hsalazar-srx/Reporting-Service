@@ -28,7 +28,11 @@ list could be added later without touching the rules.
 
 `GET po-actions` parameters: `division` (required), `buyer`, `search`, `category`, `actions` (comma-separated
 codes), `sort` (poLine, action, newRequired, confirmed, requested, item, supplier, buyer, category, updated),
-`descending`, `refresh`, `page`, `pageSize`. The response lists `actionTypes` (code, name, hint) for the filter.
+`descending`, `refresh`, `page`, `pageSize`, and `all=true` for every line as one page, which the portal uses and
+filters in the browser ([07](07-spreadsheet-lists-and-shared-columns.md)). The response lists `actionTypes` (code,
+name, hint) for the filter. Each row carries `supplierName` (`CIDMAS.IDSUNM`, 2026-11-25). Buyers' OPO sheets
+filter on it, and the report's view does not have it. It is selected as the query's last column, so the verified
+columns keep their positions.
 **Replaces:** the Crystal Reports OPO output that buyers export to Excel and add details to, the IE9-only Smart
 Workbooks, and the Open PO status tracker. The details buyers type move into the Workbench store.
 

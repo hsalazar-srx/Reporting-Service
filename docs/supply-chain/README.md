@@ -10,10 +10,11 @@ This folder documents every feature of the module, built and planned. One docume
 |---|---|---|---|
 | 1 | Workbench: MSP lines, cards, OK/NG, edits | Built, in `master` (UAT set-up: runbook 7c) | [01-workbench-msp-lines.md](01-workbench-msp-lines.md) |
 | 2 | Dashboard: backlog per buyer, trend, trend backfill, MSP range marker | Built, in `master` | [02-dashboard.md](02-dashboard.md) |
-| 3 | PPW planned buys | Verified against MOVEX 2026-11-18; Reporting-Service built 2026-11-24 (branch); portal not built | [03-ppw-planned-buys.md](03-ppw-planned-buys.md) |
-| 4 | Open PO actions (the weekly supplier action report) | Port verified line for line 2026-11-19; Reporting-Service built 2026-11-24 (branch); portal not built | [04-open-po-actions.md](04-open-po-actions.md) |
+| 3 | PPW planned buys | Verified against MOVEX 2026-11-18; built 2026-11-24/25 (branches) | [03-ppw-planned-buys.md](03-ppw-planned-buys.md) |
+| 4 | Open PO actions (the weekly supplier action report) | Port verified line for line 2026-11-19; built 2026-11-24/25 (branches) | [04-open-po-actions.md](04-open-po-actions.md) |
 | 5 | Reports and Categories tabs | R1 built; tabs not built (slice 6) | [05-reports-and-categories.md](05-reports-and-categories.md) |
 | 6 | Supplier replies and MOVEX updates | Idea; needs decisions | [06-supplier-replies.md](06-supplier-replies.md) |
+| 7 | Spreadsheet-style lists; the shared columns and the Category menu per list | Built 2026-11-25 (branches) | [07-spreadsheet-lists-and-shared-columns.md](07-spreadsheet-lists-and-shared-columns.md) |
 
 ---
 

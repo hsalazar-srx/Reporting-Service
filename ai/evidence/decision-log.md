@@ -189,3 +189,31 @@
   row type; the service's DB2 account needs read access to `COMCDTA100.ZPOPEXTN` (to verify before deployment).
 - **Reversibility:** Yes. Each row type is a separate reader and filter value; removing one leaves MSP lines intact.
 - **Vault:** ADR-063.
+
+## 2026-11-25: Workbench lists filter in the browser like Excel; one Category menu tagged per list
+
+- **Date:** 25 November 2026
+- **Context:** Hector asked for the Workbench lists to behave like the Excel sheets buyers use (filter and sort on
+  every column heading), a search fitted to each list, and an evidence check of whether Category, Details and Planners
+  Notes belong on every list.
+- **Decision:**
+  - Each list is loaded whole (`all=true` on rows, planned-buys and po-actions; role scope unchanged) and filtered,
+    sorted, searched and paged in the browser. Cards stay a server question.
+  - One Category menu; each entry is offered on the lists it applies to (`msp`, `ppw`, `po`), and a save is refused
+    when the category is not offered on the row's list. Seeded with the MSP workbook menu, the PPW KPI codes and the
+    OPO PPC reason codes; schema 2 upgrades an older store once.
+  - Category and Details stay on every list. Planners Notes stays on every list as well (Hector), although no sheet
+    gives evidence of its use.
+  - Open PO rows carry the supplier name.
+- **Evidence:** column profiles of the buyers' own copies (MSP WW41 and WW44, PPW 28 Sep, OPO WW40 L01): every PPW and
+  OPO row has a reason code, and remarks are common. There is no planners column outside MSP, and Planners Notes is
+  empty in both MSP samples. "Executed" is 1,381 of 2,407 OPO rows and was not on the MSP menu. Details:
+  `docs/supply-chain/07-spreadsheet-lists-and-shared-columns.md`.
+- **Alternatives rejected:**
+  - Column filters on the server with a distinct-values API: more code in both repos, a round trip per click, and
+    the MOVEX columns (ETA, OK/NG) still need every line read on the server.
+  - One flat menu that managers extend: every dropdown would show about 35 reasons, most of them not for that list.
+- **Consequences:** a manager opening MSP lines on L loads the largest answer (about 14,000 rows in the 12-month
+  file). The store schema is now 2: a build before this one refuses to open an upgraded store.
+- **Reversibility:** Partly. The server still accepts the old filter parameters, so the portal could go back to
+  server paging. The schema 2 column stays; an older build would need it removed by hand.

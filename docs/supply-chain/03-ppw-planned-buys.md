@@ -23,7 +23,8 @@ items beyond the window equal query 3 of the 12 file run minutes later (425 / 28
 
 `GET planned-buys` parameters: `division` (required, must have a window), `buyer`, `search`, `category`,
 `withinWindowOnly`, `sort` (releaseDate, item, warehouse, supplier, buyer, category, updated), `descending`,
-`refresh`, `page`, `pageSize`. The response carries `windowDays` and `liveAvailable` (false = MOVEX could not be
+`refresh`, `page`, `pageSize`, and `all=true` for every buy as one page, which the portal uses and filters in the
+browser ([07](07-spreadsheet-lists-and-shared-columns.md)). The response carries `windowDays` and `liveAvailable` (false = MOVEX could not be
 read; no rows, since none are stored). Saving a note on a planned buy reads MOVEX first to find who holds it;
 if MOVEX cannot be read the answer is 503 `MOVEX_UNAVAILABLE` and nothing is saved.
 **Replaces:** Stargile's PPW page (one buyer at a time, release date moved two weeks ahead by hand) and the

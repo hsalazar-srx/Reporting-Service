@@ -86,7 +86,7 @@ in `BuyerAccount`.
 
 | Endpoint | Purpose |
 |---|---|
-| `GET workbench/rows` | a page of rows: `division`, `buyer`, `type`, `category`, `search`, `card`, `okNg`, `sort`, `descending`, `includeGone`, paging |
+| `GET workbench/rows` | a page of rows: `division`, `buyer`, `type`, `category`, `search`, `card`, `okNg`, `sort`, `descending`, `includeGone`, paging; `all=true` returns every matching line as one page (the portal filters it in the browser, [07](07-spreadsheet-lists-and-shared-columns.md)) |
 | `GET workbench/summary` | card counts and backlog per buyer (see [02-dashboard.md](02-dashboard.md)) |
 | `GET workbench/categories` | the Category menu |
 | `PATCH workbench/entry` | save one field (see Edits) |
@@ -105,6 +105,5 @@ use everyone's budget.
 ## Open
 
 - Card definitions to review with Ruwani and Kar Mei (Not updated window in particular).
-- Category names were copied from the mockup's transcription of the workbook: check against the workbook before UAT.
 - Planner role has no AD group yet.
 - OK/NG assumption: no PO status other than 20 needs special handling.

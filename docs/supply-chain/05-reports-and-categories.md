@@ -20,10 +20,16 @@ Detail, Definitions. Live from MOVEX, JSON or Excel.
 
 ## Categories tab
 
-The Category menu buyers choose from (`Category` table). Seeded on first run with the 19 entries of the WW41
-workbook's Category Menu tab (`CategoryMenu.Default`); after that the database is the source of truth.
+The Category menu buyers choose from (`Category` table). Since schema 2 (2026-11-25) each entry says which lists it
+is offered on (MSP lines, PPW planned buys, open PO lines). The seed holds the three sheets' own menus: the WW41
+workbook's 19 entries, the PPW KPI codes and the OPO PPC reason codes (`CategoryMenu.Default`, 36 entries). After
+the seed the database is the source of truth. The evidence and the upgrade of older stores are in
+[07](07-spreadsheet-lists-and-shared-columns.md#the-category-menu-per-list).
 
-Planned: managers maintain the menu, adding and retiring entries (the details of the screen are still to agree).
-Retired entries stay so old values remain readable. `Received` is special: it makes a line OK (`SupplyChainRules:OkCategory`) and must not be retired.
+Planned: managers maintain the menu, adding and retiring entries and choosing their lists. The details of the screen
+are still to agree; the store already takes the lists (`AddCategory(name, example, views)`). Retired entries stay,
+so old values remain readable. `Received` is special: it makes a line OK (`SupplyChainRules:OkCategory`) and must
+not be retired.
 
-Open: check the 19 names against the workbook before UAT (they were copied from the mockup's transcription).
+The 19 MSP names were checked against the workbook's Category Menu tab on 2026-11-25 and match. Two entries have a
+trailing space in the workbook, which the store trims.
