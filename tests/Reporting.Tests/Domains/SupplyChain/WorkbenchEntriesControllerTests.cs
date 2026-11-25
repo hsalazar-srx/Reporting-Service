@@ -28,6 +28,10 @@ public abstract class EntriesControllerTestBase(int busyTimeoutSeconds = 5) : Li
         string? plannersNotes = null, Dictionary<string, string?>? expected = null) =>
         new(Division, lineKey, category, details, plannersNotes, expected);
 
+    /// <summary>PATCH is async (a live row's buyer is read from MOVEX); for an MSP line it completes without waiting.</summary>
+    protected static T Body<T>(Task<IActionResult> result, int status) where T : class =>
+        Body<T>(result.GetAwaiter().GetResult(), status);
+
     protected static T Body<T>(IActionResult result, int status) where T : class
     {
         var objectResult = result.Should().BeAssignableTo<ObjectResult>().Subject;
@@ -176,6 +180,17 @@ public sealed class WorkbenchEntriesControllerTests : EntriesControllerTestBase
     }
 
     [Fact]
+    public void Categories_SayWhichViewsEachEntryIsOfferedOn()
+    {
+        Store.AddCategory("PO Released", null, [CategoryView.Ppw]);
+
+        var menu = Body<IReadOnlyList<CategoryDto>>(Controller().Categories(), 200);
+
+        menu.Single(c => c.Name == "PO Released").Views.Should().Equal("ppw");
+        menu.Single(c => c.Name == "Expediting").Views.Should().Equal("msp", "ppw", "po");
+    }
+
+    [Fact]
     public void Categories_WhenNotConfigured_Is503()
     {
         var result = Controller(configured: false).Categories();
@@ -188,13 +203,13 @@ public sealed class WorkbenchEntriesControllerTests : EntriesControllerTestBase
 public sealed class WorkbenchEntriesControllerBusyTests() : EntriesControllerTestBase(busyTimeoutSeconds: 1)
 {
     [Fact]
-    public void Patch_WhenTheStoreStaysLocked_Is503WithRetryAfter()
+    public async Task Patch_WhenTheStoreStaysLocked_Is503WithRetryAfter()
     {
         using var holder = Connect();
         holder.Execute("BEGIN IMMEDIATE;");
         var controller = Controller();
 
-        var result = controller.Patch(Request(OwnLine, category: "Expediting"));
+        var result = await controller.Patch(Request(OwnLine, category: "Expediting"));
 
         var objectResult = result.Should().BeAssignableTo<ObjectResult>().Subject;
         objectResult.StatusCode.Should().Be(503);

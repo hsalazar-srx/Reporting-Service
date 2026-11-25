@@ -1,0 +1,109 @@
+# 1. Workbench: MSP lines
+
+**Status:** Built and in `master` (Reporting-Service and SM-Portal). UAT set-up: runbook section 7c.
+**Replaces:** the MSP Excel file buyers worked each week (Kar Mei's WW workbook with its Category Menu tab), and
+the Real-Time MSP tracker.
+
+## What a person sees
+
+One list of MSP lines for a division: MO, MO start date, item, description, supplier, customer, buyer, type,
+status, buy status, required and short quantities, planned date and PO line, plus what MOVEX says about the PO
+**now** (PO status, ETA), the line's OK/NG, and the three fields people write: **Category**, **Details** and
+**Planners Notes**. Above it, six cards that are one-click filters. Filters: buyer, type, category, search,
+card, OK/NG, sort, include lines gone from MSP. Page sizes 50 and 100; Excel download of the filtered list; bulk
+edit of a selection.
+
+## Where the lines come from: the daily sync
+
+The PHP MSP on SRXAPP03 runs at 05:30 and writes `MSP<to><from><division><company>.xlsx` files to its Output share.
+`WorkbenchSync` (in-process timer) copies them into the Workbench's SQLite file.
+
+| Rule | Value / where |
+|---|---|
+| When | every `CheckIntervalMinutes` (15) inside `WindowStart`–`WindowEnd` (05:45–09:30, server local time) |
+| Which file | the **earliest** daily MSP file written each day per division (`EarliestDailyFilePerDay`); later on-request runs the same day (e.g. 24-month runs) are ignored |
+| Too fresh | a file written less than `MinFileAgeMinutes` (5) ago waits for the next check |
+| Sanity guard | a file with fewer rows than `MinRowRatio` (0.5) of the last applied file is refused, so a broken MSP run cannot close hundreds of lines |
+| Lines that disappear | kept, with a `ClosedDate` ("Gone from MSP"); they reopen if they come back |
+| Share access | `NetworkShareConnection` with `ShareUser` / `SharePassword` (secrets file); empty = the process's own login |
+| Manual run | `POST /api/v1/supplychain/workbench/sync` (admin key); last runs: `GET .../sync` |
+
+Every run is recorded in `SyncRun` (file, rows read, new, updated, closed, reopened, result).
+
+MSP's date range is a setting (`ToDateMonths` in `MSPMelb.conf` on SRXAPP03): 6 months until early November 2026,
+12 since. It decides how many MOs, and so how many lines, a file holds.
+
+## What MOVEX adds, live
+
+For the PO lines on the page, `LivePoLineSource` reads `MPLINE` (status, confirmed delivery date `IBCODT`,
+requested date `IBDWDT`) in batches of 500 POs, keyed PO.line.sub, cached `WorkbenchLiveRead:CacheSeconds` (60).
+Polly retry and circuit breaker as the other DB2 readers. If MOVEX cannot be read, the stored rows still come back
+with `liveAvailable: false`, and PO status, ETA and OK/NG show as unknown rather than wrong.
+
+Pitfalls already handled: `IBPUNO` is CHAR(7) and short PO numbers are stored right-justified; PO numbers can be
+letter-prefixed; about 2.4% of open PO lines have several sub-lines with their own dates.
+
+## OK/NG (`OkNgPolicy`)
+
+Kar Mei's rule (purchasing, 2026-11-05): **OK** when the Category is `Received` (`SupplyChainRules:OkCategory`),
+or the ETA is set and on or before the MO start date; otherwise **NG**. ETA = `MPLINE.IBCODT`, empty at the
+`NoEtaStatuses` (20) and when MOVEX holds 0. Computed on every read, never stored.
+
+## Cards (`Cards.cs`; one definition counts and lists, so the number always equals the lines shown)
+
+| Card | Definition | Source |
+|---|---|---|
+| No PO | Buy Status "No purchase order" | MSP.php:332 |
+| Overdue to order | No PO and MSP's Planned Date (today + lead time in weekdays) after MO start | MSP.php:282, 326 |
+| NG | OK/NG is NG | Kar Mei's rule |
+| Awaiting confirmation | PO line at a no-ETA status (20) | MSP.php:270-275 |
+| Not updated | no change to the line's entry for more than 7 days | mockup v4, to confirm with purchasing |
+| Gone from MSP | line no longer in the MSP output | — |
+
+All cards except Gone look at open lines only.
+
+## Edits
+
+`PATCH /api/v1/supplychain/workbench/entry` writes Category, Details or Planners Notes for one line.
+
+- **Who may write what:** `SupplyChainPermissions` (see the roles table in the [README](README.md#roles)).
+  Generic buyer codes (`SupplyChainRules:ManagerOnlyBuyerCodes`) are editable by managers only.
+- **Category** must be on the menu (`Category` table, seeded from `CategoryMenu.Default`, 19 entries from the WW41
+  workbook; managers add and retire entries). Text fields ≤ 1,000 characters.
+- **Conflicts:** the request carries the value the screen showed (`expected`). If someone changed the field since,
+  nothing is saved and the answer is 409 `EDIT_CONFLICT` with who, when and the current entry; the portal offers
+  "keep theirs" or "use mine".
+- **History:** every change is a row in `EntryChange` (field, old, new, who, when). SM-Portal also audits every
+  edit attempt, including refused ones, with the fields touched and never the text.
+- **Busy store:** 503 `STORE_BUSY` with `Retry-After: 2`.
+
+## Who a buyer is
+
+The Windows account name is taken as the MOVEX buyer code. Exceptions (people who cover several codes) are rows
+in `BuyerAccount`.
+
+## API (Reporting-Service; the portal proxies them under `/supply-chain/*`)
+
+| Endpoint | Purpose |
+|---|---|
+| `GET workbench/rows` | a page of rows: `division`, `buyer`, `type`, `category`, `search`, `card`, `okNg`, `sort`, `descending`, `includeGone`, paging; `all=true` returns every matching line as one page (the portal filters it in the browser, [07](07-spreadsheet-lists-and-shared-columns.md)) |
+| `GET workbench/summary` | card counts and backlog per buyer (see [02-dashboard.md](02-dashboard.md)) |
+| `GET workbench/categories` | the Category menu |
+| `PATCH workbench/entry` | save one field (see Edits) |
+| `POST` / `GET workbench/sync` | run / inspect the sync (admin) |
+
+Errors: 400 `IDENTITY_REQUIRED`, `PARAMETER_VALIDATION_FAILED`, `INVALID_CATEGORY`, `TEXT_TOO_LONG`; 403
+`FIELD_NOT_ALLOWED`; 404 `LINE_NOT_FOUND`; 409 `EDIT_CONFLICT`; 503 `WORKBENCH_NOT_CONFIGURED`, `STORE_BUSY`.
+Rate limit: `RateLimiting:WorkbenchPermitLimit` (300 per minute) per person, so one person's Excel download cannot
+use everyone's budget.
+
+## Store tables (SQLite, WAL)
+
+`SyncRun`, `Line`, `LineEntry`, `EntryChange`, `Category`, `BuyerAccount`, `DailyCount`, `DailyScope`,
+`PlannedBuyEntry` (created for PPW planned buys, not yet used). Path: `WorkbenchSync:DatabasePath`.
+
+## Open
+
+- Card definitions to review with Ruwani and Kar Mei (Not updated window in particular).
+- Planner role has no AD group yet.
+- OK/NG assumption: no PO status other than 20 needs special handling.

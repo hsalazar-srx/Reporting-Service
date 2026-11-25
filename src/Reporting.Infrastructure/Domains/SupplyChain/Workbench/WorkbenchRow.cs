@@ -26,13 +26,18 @@ public enum LiveData
 /// Null only when it cannot be known: MOVEX is unavailable and the line is not in the OK category (a Received
 /// line is OK without an ETA). It is never guessed as NG.
 /// </param>
+/// <param name="PoAction">
+/// The weekly supplier action report's action for the row's PO line, when the line is open in MOVEX; null when it
+/// is not, when the row has no PO line, or when the actions could not be read.
+/// </param>
 public sealed record WorkbenchRow(
     WorkbenchLine Line,
     LiveData Live,
     string? PoStatus,
     DateOnly? Eta,
     DateOnly? RequestedDate,
-    OkNg? OkNg);
+    OkNg? OkNg,
+    PoActionRow? PoAction = null);
 
 /// <param name="Rows">The requested page.</param>
 /// <param name="Total">Rows matching across all pages (after the OK/NG filter, if one was given).</param>

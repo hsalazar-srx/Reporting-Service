@@ -158,3 +158,62 @@
     and PR #16 keep the old names; they are a record of what was decided at the time.
 - **Verification:** Full suite 445/445 before and after. `git mv` was used so file history follows.
 - **Reversibility:** Yes, but cheaper the sooner it is done.
+
+## 2026-11-19: The Workbench consolidates MSP lines, PPW planned buys and Open PO actions
+
+- **Date:** 18–19 November 2026
+- **Context:** Buyers work from several sources and retype the same facts into each: the MSP Excel file, Stargile's
+  PPW page (one buyer at a time, release date moved two weeks ahead by hand), the Crystal Reports OPO output
+  exported to Excel with details added, IE9-only Smart Workbooks, and the weekly supplier action report whose
+  replies are retyped into MOVEX and the Real-Time MSP and Open PO status trackers. Hector set the module's goal:
+  consolidate every data source and data-entry point into one view, so each fact is updated once and stays current.
+- **Decision:**
+  - The Workbench gets two more row types, read live from DB2: **PPW planned buys** (`MPOPLP`, Stargile's PPW logic)
+    and **Open PO actions** (a port of the DBSRV view behind the weekly supplier action report).
+  - PPW window: release date before today + 14 days (D), + 7 days (L), + 2 years for three long-window customers,
+    configured by customer number and item group in the deployed appsettings. A planned buy's customer is traced
+    the way MSP names an MO's customer; shared components take the long window.
+  - Open PO actions reproduce the supplier report's action exactly (same labels), keyed PO.line.sub, shown on the
+    MSP row when the PO line is already there.
+  - What buyers type against any row (category, details, notes) is stored in the Workbench store with history,
+    replacing the Excel copies of the exports. MOVEX stays read-only for now.
+- **Evidence:** PPW customer tracing covered all but one of 1,313 D planned buys due in 14 days to 2 years
+  (2026-11-18). The Open PO port matched the view on all 5,518 PO lines (2026-11-19). Details and query files:
+  `docs/supply-chain/03-ppw-planned-buys.md`, `docs/supply-chain/04-open-po-actions.md`.
+- **Alternatives rejected:**
+  - Read the DBSRV view instead of DB2: DBSRV is a replica on SQL Server 2005 (end of life) that lags MOVEX, and
+    the view loses PO lines numbered 100 and above (`varchar(2)` overflow).
+  - Keep the Crystal / Excel trackers and only link to them: leaves the retyping the goal is to remove.
+  - Read customers from MSP's file for PPW: MSP stops at its 12-month range, while the long window needs 2 years.
+- **Consequences:** a planned `PlannedBuys` configuration section; one more DB2 read per page load for each new
+  row type; the service's DB2 account needs read access to `COMCDTA100.ZPOPEXTN` (to verify before deployment).
+- **Reversibility:** Yes. Each row type is a separate reader and filter value; removing one leaves MSP lines intact.
+- **Vault:** ADR-063.
+
+## 2026-11-25: Workbench lists filter in the browser like Excel; one Category menu tagged per list
+
+- **Date:** 25 November 2026
+- **Context:** Hector asked for the Workbench lists to behave like the Excel sheets buyers use (filter and sort on
+  every column heading), a search fitted to each list, and an evidence check of whether Category, Details and Planners
+  Notes belong on every list.
+- **Decision:**
+  - Each list is loaded whole (`all=true` on rows, planned-buys and po-actions; role scope unchanged) and filtered,
+    sorted, searched and paged in the browser. Cards stay a server question.
+  - One Category menu; each entry is offered on the lists it applies to (`msp`, `ppw`, `po`), and a save is refused
+    when the category is not offered on the row's list. Seeded with the MSP workbook menu, the PPW KPI codes and the
+    OPO PPC reason codes; schema 2 upgrades an older store once.
+  - Category and Details stay on every list. Planners Notes stays on every list as well (Hector), although no sheet
+    gives evidence of its use.
+  - Open PO rows carry the supplier name.
+- **Evidence:** column profiles of the buyers' own copies (MSP WW41 and WW44, PPW 28 Sep, OPO WW40 L01): every PPW and
+  OPO row has a reason code, and remarks are common. There is no planners column outside MSP, and Planners Notes is
+  empty in both MSP samples. "Executed" is 1,381 of 2,407 OPO rows and was not on the MSP menu. Details:
+  `docs/supply-chain/07-spreadsheet-lists-and-shared-columns.md`.
+- **Alternatives rejected:**
+  - Column filters on the server with a distinct-values API: more code in both repos, a round trip per click, and
+    the MOVEX columns (ETA, OK/NG) still need every line read on the server.
+  - One flat menu that managers extend: every dropdown would show about 35 reasons, most of them not for that list.
+- **Consequences:** a manager opening MSP lines on L loads the largest answer (about 14,000 rows in the 12-month
+  file). The store schema is now 2: a build before this one refuses to open an upgraded store.
+- **Reversibility:** Partly. The server still accepts the old filter parameters, so the portal could go back to
+  server paging. The schema 2 column stays; an older build would need it removed by hand.

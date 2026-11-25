@@ -121,6 +121,18 @@ public sealed class WorkbenchRowsControllerTests : LineEntryTestBase
         Body<ErrorResponse>(result, 400).Code.Should().Be("PARAMETER_VALIDATION_FAILED");
     }
 
+    [Fact]
+    public async Task Rows_All_ReturnsTheWholeList_AsOnePage()
+    {
+        var result = await Controller(role: "manager", user: @"SRXGLOBAL\amanager")
+            .Rows(Req(change: r => { r.All = true; r.PageSize = 1; r.Page = 2; }));
+
+        var body = Body<RowsResponse>(result, 200);
+        body.Rows.Should().HaveCount(body.Total).And.HaveCountGreaterThan(1);
+        body.Page.Should().Be(1);
+        body.PageSize.Should().Be(body.Total);
+    }
+
     [Theory]
     [InlineData("maybe")]
     [InlineData("1")]

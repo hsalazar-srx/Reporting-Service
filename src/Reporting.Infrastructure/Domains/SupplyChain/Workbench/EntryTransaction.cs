@@ -28,19 +28,27 @@ public sealed class EntryTransaction : IDisposable
     private readonly string _division;
     private readonly string _lineKey;
 
-    internal EntryTransaction(SqliteConnection connection, SqliteTransaction transaction, string division, string lineKey)
+    /// <param name="useLiveLine">
+    /// True for a row with no Line row (PPW planned buy, open PO line): <paramref name="liveLine"/>, read from MOVEX by
+    /// the caller, stands in for it. MOVEX is not under this lock, so that check is as of the read (at most the live
+    /// cache window old); everything in the store still is.
+    /// </param>
+    internal EntryTransaction(SqliteConnection connection, SqliteTransaction transaction, string division, string lineKey,
+        bool useLiveLine = false, LineState? liveLine = null)
     {
         _connection = connection;
         _transaction = transaction;
         _division = division;
         _lineKey = lineKey;
 
-        Line = connection
-            .Query<(string? Buyer, long IsMoHeader, string? ClosedDate)>(
-                "SELECT Buyer, IsMoHeader, ClosedDate FROM Line WHERE Division = @division AND LineKey = @lineKey;",
-                new { division, lineKey }, transaction)
-            .Select(l => new LineState(l.Buyer, l.IsMoHeader == 1, l.ClosedDate))
-            .FirstOrDefault();
+        Line = useLiveLine
+            ? liveLine
+            : connection
+                .Query<(string? Buyer, long IsMoHeader, string? ClosedDate)>(
+                    "SELECT Buyer, IsMoHeader, ClosedDate FROM Line WHERE Division = @division AND LineKey = @lineKey;",
+                    new { division, lineKey }, transaction)
+                .Select(l => new LineState(l.Buyer, l.IsMoHeader == 1, l.ClosedDate))
+                .FirstOrDefault();
 
         Current = connection
             .Query<LineEntryRecord>(
@@ -55,12 +63,12 @@ public sealed class EntryTransaction : IDisposable
     /// <summary>The line's entry as it stands now; all null if nobody has written one.</summary>
     public LineEntryRecord Current { get; }
 
-    /// <summary>The menu's spelling of an active category, or null if it is not on the menu or was retired.</summary>
-    public string? CanonicalCategory(string? name) =>
-        string.IsNullOrWhiteSpace(name)
-            ? null
-            : _connection.ExecuteScalar<string?>(
-                "SELECT Name FROM Category WHERE Name = @name AND IsActive = 1;", new { name = name.Trim() }, _transaction);
+    /// <summary>
+    /// The menu's spelling of an active category offered on <paramref name="view"/>, or null if it is not on the menu,
+    /// was retired, or belongs to other views.
+    /// </summary>
+    public string? CanonicalCategory(string? name, string view) =>
+        WorkbenchStore.FindCategory(_connection, _transaction, name, view);
 
     /// <summary>Who last changed <paramref name="field"/> on this line, and when; null if it was never changed.</summary>
     public (string ChangedBy, string ChangedUtc)? LastChange(EntryField field)

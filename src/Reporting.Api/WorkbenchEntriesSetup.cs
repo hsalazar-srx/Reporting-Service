@@ -60,10 +60,43 @@ public static class WorkbenchEntriesSetup
             return new CachedLivePoLineSource(inner, TimeSpan.FromSeconds(live.CacheSeconds));
         });
         services.AddSingleton(sp => new WorkbenchRowsService(store, sp.GetRequiredService<ILivePoLineSource>(),
-            new OkNgPolicy(rules), company, sp.GetRequiredService<ILogger<WorkbenchRowsService>>()));
+            new OkNgPolicy(rules), company, sp.GetRequiredService<ILogger<WorkbenchRowsService>>(),
+            poActions: sp.GetRequiredService<PoActionsService>()));
         services.AddSingleton(sp => new WorkbenchSummaryService(sp.GetRequiredService<WorkbenchRowsService>()));
         services.AddSingleton(sp => new DailyCountService(store, sp.GetRequiredService<WorkbenchSummaryService>(),
             TimeProvider.System, sp.GetRequiredService<ILogger<DailyCountService>>()));
+
+        AddLiveRowTypes(services, configuration, store, live, connectionString, companySchemas, company);
+    }
+
+    /// <summary>
+    /// The live row types: PPW planned buys and open PO actions, read from MOVEX per division and kept for the live
+    /// read's cache window. Without DB2 they answer "MOVEX unavailable". A bad PlannedBuys section is refused here.
+    /// </summary>
+    private static void AddLiveRowTypes(IServiceCollection services, IConfiguration configuration, WorkbenchStore store,
+        WorkbenchLiveReadOptions live, string? connectionString, CompanySchemas? companySchemas, string company)
+    {
+        var plannedBuys = (configuration.GetSection(PlannedBuysOptions.SectionName).Get<PlannedBuysOptions>()
+                           ?? new PlannedBuysOptions()).Validated();
+        services.AddSingleton(plannedBuys);
+
+        var window = TimeSpan.FromSeconds(live.CacheSeconds);
+        var reader = companySchemas is null ? null : new Db2LiveReader(connectionString!, live.CommandTimeoutSeconds);
+        var unconfigured = new UnconfiguredWorkbenchLiveSource();
+
+        services.AddSingleton<IPlannedBuySource>(sp => reader is null
+            ? unconfigured
+            : new Db2PlannedBuySource(reader, companySchemas!, new LiveDivisionCache<PlannedBuySnapshot>(window),
+                sp.GetRequiredService<ILogger<Db2PlannedBuySource>>()));
+        services.AddSingleton<IPoActionSource>(sp => reader is null
+            ? unconfigured
+            : new Db2PoActionSource(reader, companySchemas!, new LiveDivisionCache<IReadOnlyList<PoAction>>(window),
+                sp.GetRequiredService<ILogger<Db2PoActionSource>>()));
+
+        services.AddSingleton(sp => new PlannedBuysService(store, sp.GetRequiredService<IPlannedBuySource>(), plannedBuys,
+            company, sp.GetRequiredService<ILogger<PlannedBuysService>>()));
+        services.AddSingleton(sp => new PoActionsService(store, sp.GetRequiredService<IPoActionSource>(), company,
+            sp.GetRequiredService<ILogger<PoActionsService>>()));
     }
 
     /// <summary>

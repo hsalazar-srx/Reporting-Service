@@ -75,11 +75,26 @@ public sealed class LineEntryService(WorkbenchStore store, SupplyChainRules rule
 
     private readonly Func<DateTime> _utcNow = utcNow ?? (() => DateTime.UtcNow);
 
-    public EntryUpdateResult Update(SupplyChainCaller caller, string division, string lineKey, EntryUpdate update)
+    /// <summary>
+    /// Whether a key is one of the live row types (a PPW planned buy or an open PO line), which have no row in the
+    /// Line table: their buyer comes from MOVEX as it is now.
+    /// </summary>
+    public static bool IsLiveKey(string? lineKey) =>
+        PlannedBuyKey.TryParse(lineKey, out _, out _) || PoActionKey.TryParse(lineKey, out _);
+
+    public EntryUpdateResult Update(SupplyChainCaller caller, string division, string lineKey, EntryUpdate update) =>
+        Update(caller, division, lineKey, update, liveLine: null);
+
+    /// <param name="liveLine">
+    /// For a live key (<see cref="IsLiveKey"/>): the row as MOVEX holds it now, or null if MOVEX no longer holds it
+    /// (the answer is then NotFound). Ignored for an MSP line, whose stored Line row is the truth.
+    /// </param>
+    public EntryUpdateResult Update(
+        SupplyChainCaller caller, string division, string lineKey, EntryUpdate update, LineState? liveLine)
     {
         try
         {
-            return UpdateCore(caller, division, lineKey, update);
+            return UpdateCore(caller, division, lineKey, update, liveLine);
         }
         catch (SqliteException e) when (e.SqliteErrorCode is SqliteBusy or SqliteLocked)
         {
@@ -89,9 +104,15 @@ public sealed class LineEntryService(WorkbenchStore store, SupplyChainRules rule
         }
     }
 
-    private EntryUpdateResult UpdateCore(SupplyChainCaller caller, string division, string lineKey, EntryUpdate update)
+    private EntryUpdateResult UpdateCore(
+        SupplyChainCaller caller, string division, string lineKey, EntryUpdate update, LineState? liveLine)
     {
-        using var tx = store.BeginEntryTransaction(division, lineKey);
+        if (IsLiveKey(lineKey) && liveLine is null)
+            return new EntryUpdateResult(EntryUpdateStatus.NotFound);
+
+        using var tx = IsLiveKey(lineKey)
+            ? store.BeginEntryTransaction(division, lineKey, liveLine)
+            : store.BeginEntryTransaction(division, lineKey);
 
         if (tx.Line is not { IsMoHeader: false } line || !caller.CanSee(line.Buyer))
             return new EntryUpdateResult(EntryUpdateStatus.NotFound);
@@ -125,10 +146,11 @@ public sealed class LineEntryService(WorkbenchStore store, SupplyChainRules rule
                     newValue = old;   // already on the line: valid even if the menu has since retired it
                 else
                 {
-                    newValue = tx.CanonicalCategory(value);
+                    var view = CategoryView.ForLineKey(lineKey);
+                    newValue = tx.CanonicalCategory(value, view);
                     if (newValue is null)
                         return new EntryUpdateResult(EntryUpdateStatus.InvalidCategory, current, field.ToString(),
-                            $"'{value}' is not on the Category menu.");
+                            $"'{value}' is not on the Category menu for {CategoryView.Describe(view)}.");
                 }
             }
 
