@@ -127,8 +127,8 @@ public static class PlannedBuyQueries
 /// The open PO actions: a port of the DBSRV view behind the weekly supplier action report
 /// (<c>dbo.EmailSuppliersDatasource</c>, <c>06-find-email-recipient.rpt.txt:16-74</c>) and its <c>dbo.WorkingDays</c>,
 /// matched on all 5,518 PO lines on 2026-11-19 (<c>14-opo-action-port.sql</c> query 2). Differences kept on purpose:
-/// MRP category 251 in the join, no supplier e-mail filter, a division filter, and a fixed code per rule
-/// (<see cref="PoActionCode"/>) instead of the report's words. The view's two GETDATE() branches can never fire
+/// MRP category 251 in the join, no supplier e-mail filter, a division filter, a fixed code per rule
+/// (<see cref="PoActionCode"/>) instead of the report's words, and the supplier's name as an extra last column. The view's two GETDATE() branches can never fire
 /// (a date at midnight against the current time) and are left out with the same result.
 /// </summary>
 public static class PoActionQueries
@@ -140,7 +140,7 @@ public static class PoActionQueries
             WITH LINES AS (
                 SELECT L.IBCONO, L.IBPUNO, L.IBPNLI, L.IBPNLS, L.IBWHLO, L.IBITNO, L.IBPITD, L.IBORQA, L.IBRVQA, L.IBPUSL,
                        NULLIF(L.IBDWDT, 0) AS DWDT, NULLIF(L.IBCODT, 0) AS CODT, NULLIF(L.IBPDDT, 0) AS PDDT,
-                       H.IAFACI, H.IASUNO, NULLIF(H.IALEDT, 0) AS LEDT, B.MBBUYE,
+                       H.IAFACI, H.IASUNO, NULLIF(H.IALEDT, 0) AS LEDT, B.MBBUYE, S.IDSUNM AS SUNM,
                        P.MOACTP AS AM, NULLIF(P.MONNDT, 0) AS ALT
                   FROM {s}.MPLINE L
                  INNER JOIN {s}.MPHEAD H ON H.IACONO = L.IBCONO AND H.IAPUNO = L.IBPUNO
@@ -181,7 +181,8 @@ public static class PoActionQueries
                         WHEN WORKDAYS > 4 AND CODT < DWDT   THEN 'B3'
                         WHEN WORKDAYS > 4 AND CODT > DWDT   THEN 'B1'
                         ELSE '' END,
-                   TRIM(COALESCE(AM, ''))
+                   TRIM(COALESCE(AM, '')),
+                   TRIM(SUNM)
               FROM WD
             """;
         return new Db2Query(sql, [company, division]);

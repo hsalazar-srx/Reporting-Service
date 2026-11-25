@@ -41,6 +41,9 @@ public sealed class WorkbenchRowsServiceTests : IDisposable
         public List<bool> Refreshes { get; } = [];
         public Exception? Fail { get; set; }
 
+        /// <summary>When set, the answer waits until the test completes it (a slow MOVEX).</summary>
+        public TaskCompletionSource? Gate { get; set; }
+
         public Task<IReadOnlyDictionary<PoLineRef, LivePoLine>> GetAsync(
             string? company, IReadOnlyCollection<PoLineRef> requested, bool refresh = false,
             CancellationToken cancellationToken = default)
@@ -52,7 +55,13 @@ public sealed class WorkbenchRowsServiceTests : IDisposable
 
             IReadOnlyDictionary<PoLineRef, LivePoLine> found = requested
                 .Where(Data.ContainsKey).Distinct().ToDictionary(r => r, r => Data[r]);
-            return Task.FromResult(found);
+            return Gate is null ? Task.FromResult(found) : AfterGate(found);
+        }
+
+        private async Task<IReadOnlyDictionary<PoLineRef, LivePoLine>> AfterGate(IReadOnlyDictionary<PoLineRef, LivePoLine> found)
+        {
+            await Gate!.Task;
+            return found;
         }
 
         public void Holds(string poLine, string status = "35", int confirmed = 20261127, int requested = 20261103)
@@ -207,6 +216,42 @@ public sealed class WorkbenchRowsServiceTests : IDisposable
 
         second.Rows.Select(r => r.Line.Item).Should().Equal("ITEM3", "ITEM4");
         second.Total.Should().Be(5);
+    }
+
+    // ---- all: the whole list in one answer, for the portal's spreadsheet-style filters ---------
+
+    [Fact]
+    public async Task All_ReturnsEveryLine_IgnoringThePageSize_AndAsksMovexOnce()
+    {
+        Load(Enumerable.Range(1, 5).Select(i => Line($"ITEM{i}", "BUYER1", $"530880{i}.1.0")).ToArray());
+
+        var result = await Service().GetRowsAsync(Manager, Query(q => q with { PageSize = 2, Page = 2, All = true }), null);
+
+        result.Rows.Select(r => r.Line.Item).Should().Equal("ITEM1", "ITEM2", "ITEM3", "ITEM4", "ITEM5");
+        result.Total.Should().Be(5);
+        _movex.Calls.Should().ContainSingle().Which.Asked.Should().HaveCount(5);
+    }
+
+    [Fact]
+    public async Task All_WithACard_ReturnsEveryLineOfTheCard()
+    {
+        Load(Enumerable.Range(1, 5).Select(i => NoPo($"ITEM{i}", "BUYER1"))
+            .Append(Line("ITEM9", "BUYER1", change: l => l with { BuyStatus = "OK" })).ToArray());
+
+        var result = await Service().GetRowsAsync(Manager, Query(q => q with { PageSize = 2, All = true }), null, card: Card.NoPo);
+
+        result.Rows.Should().HaveCount(5);
+        result.Total.Should().Be(5);
+    }
+
+    [Fact]
+    public async Task All_IsStillScopedToTheCallersOwnLines()
+    {
+        Load(Line("ITEM1", "BUYER1"), Line("ITEM2", "BUYER2"));
+
+        var result = await Service().GetRowsAsync(BuyerOf("BUYER1"), Query(q => q with { All = true }), null);
+
+        result.Rows.Select(r => r.Line.Item).Should().Equal("ITEM1");
     }
 
     [Fact]
@@ -573,6 +618,36 @@ public sealed class WorkbenchRowsServiceTests : IDisposable
 
         result.Rows.Should().ContainSingle().Which.PoAction.Should().BeNull();
         result.LiveAvailable.Should().BeTrue();   // the PO status read is separate and still worked
+    }
+
+    [Fact]
+    public async Task TheWholeList_ReadsTheActionsWhileMovexIsAskedAboutTheLines_NotAfter()
+    {
+        // Real data 2026-11-25: a cold whole-list load took about 3 s, the two MOVEX reads one after the other.
+        Load(Line("ITEM1", "BUYER1", "5308890.1.1"));
+        _movex.Holds("5308890.1.1");
+        _actions.Actions.Add(PoActionTestData.Action("5308890", 1, 1, code: PoActionCode.Defer));
+        _movex.Gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var loading = ServiceWithActions().GetRowsAsync(Manager, Query(q => q with { All = true }), null);
+        await Task.Delay(50);
+        var actionsReadWhileMovexWasBusy = _actions.Reads;
+        _movex.Gate.SetResult();
+        var result = await loading;
+
+        actionsReadWhileMovexWasBusy.Should().Be(1);
+        RowFor(result, "ITEM1").PoAction!.Action.ActionCode.Should().Be(PoActionCode.Defer);
+    }
+
+    [Fact]
+    public async Task TheWholeList_StillComesBack_WhenTheActionsCannotBeRead()
+    {
+        Load(Line("ITEM1", "BUYER1", "5308890.1.1"));
+        _actions.Down = true;
+
+        var result = await ServiceWithActions().GetRowsAsync(Manager, Query(q => q with { All = true }), null);
+
+        result.Rows.Should().ContainSingle().Which.PoAction.Should().BeNull();
     }
 
     [Fact]

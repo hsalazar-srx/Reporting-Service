@@ -63,12 +63,12 @@ public sealed class EntryTransaction : IDisposable
     /// <summary>The line's entry as it stands now; all null if nobody has written one.</summary>
     public LineEntryRecord Current { get; }
 
-    /// <summary>The menu's spelling of an active category, or null if it is not on the menu or was retired.</summary>
-    public string? CanonicalCategory(string? name) =>
-        string.IsNullOrWhiteSpace(name)
-            ? null
-            : _connection.ExecuteScalar<string?>(
-                "SELECT Name FROM Category WHERE Name = @name AND IsActive = 1;", new { name = name.Trim() }, _transaction);
+    /// <summary>
+    /// The menu's spelling of an active category offered on <paramref name="view"/>, or null if it is not on the menu,
+    /// was retired, or belongs to other views.
+    /// </summary>
+    public string? CanonicalCategory(string? name, string view) =>
+        WorkbenchStore.FindCategory(_connection, _transaction, name, view);
 
     /// <summary>Who last changed <paramref name="field"/> on this line, and when; null if it was never changed.</summary>
     public (string ChangedBy, string ChangedUtc)? LastChange(EntryField field)

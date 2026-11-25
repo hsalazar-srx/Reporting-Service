@@ -133,6 +133,29 @@ public sealed class WorkbenchLiveRowsControllerTests : EntriesControllerTestBase
     }
 
     [Fact]
+    public async Task PoActions_All_ReturnsTheWholeList_AsOnePage()
+    {
+        var body = Body<PoActionsResponse>(await Lists()
+            .PoActions(new PoActionsRequest { Division = "D", All = true, PageSize = 1, Page = 2 }), 200);
+
+        body.Rows.Should().HaveCount(2);
+        body.Total.Should().Be(2);
+        body.Page.Should().Be(1);
+        body.PageSize.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task PlannedBuys_All_ReturnsTheWholeList_AsOnePage()
+    {
+        var body = Body<PlannedBuysResponse>(await Lists()
+            .PlannedBuys(new PlannedBuysRequest { Division = "D", All = true, Page = 3 }), 200);
+
+        body.Rows.Should().ContainSingle();
+        body.Page.Should().Be(1);
+        body.PageSize.Should().Be(1);
+    }
+
+    [Fact]
     public async Task PoActions_FilterByActionCodes_CommaSeparated_AnyCase()
     {
         var body = Body<PoActionsResponse>(await Lists(role: "manager", user: @"SRXGLOBAL\amanager")

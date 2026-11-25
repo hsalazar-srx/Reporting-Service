@@ -71,6 +71,21 @@ public sealed class LiveRowEntryTests : LineEntryTestBase
     }
 
     [Fact]
+    public void ACategory_IsAcceptedOnlyOnTheViewsItIsOfferedOn()
+    {
+        Store.AddCategory("PO Released", null, [CategoryView.Ppw]);
+
+        Service().Update(Buyer(), Division, PpwKey, new EntryUpdate(Category: "PO Released"), HeldBy(OwnBuyer))
+            .Status.Should().Be(EntryUpdateStatus.Saved);
+        var onPo = Service().Update(Buyer(), Division, PoKey, new EntryUpdate(Category: "PO Released"), HeldBy(OwnBuyer));
+        var onMsp = Service().Update(Buyer(), Division, OwnLine, new EntryUpdate(Category: "PO Released"));
+
+        onPo.Status.Should().Be(EntryUpdateStatus.InvalidCategory);
+        onPo.Message.Should().Contain("open PO");
+        onMsp.Status.Should().Be(EntryUpdateStatus.InvalidCategory);
+    }
+
+    [Fact]
     public void AnMspKey_StillUsesTheStoredLine_WhateverTheCallerSays()
     {
         // The Line table is the truth for MSP lines: a caller cannot pass its own buyer for one.

@@ -133,6 +133,20 @@ public sealed class LiveRowListsTests : LineEntryTestBase
     }
 
     [Fact]
+    public async Task PlannedBuys_All_ReturnsEveryVisibleBuy_IgnoringThePageSize()
+    {
+        Buy("A", 1);
+        Buy("B", 2);
+        Buy("C", 3);
+        Buy("D", 4, buyer: OtherBuyer);
+
+        var result = await PlannedBuys().GetAsync(Buyer(), new PlannedBuyQuery(Division, PageSize: 1, Page: 3, All: true));
+
+        result.Rows.Select(r => r.Row.Buy.Item).Should().Equal("A", "B", "C");
+        result.Total.Should().Be(3);
+    }
+
+    [Fact]
     public async Task PlannedBuys_SortAndPage()
     {
         Buy("C", 1, supplier: "S1");
@@ -221,6 +235,28 @@ public sealed class LiveRowListsTests : LineEntryTestBase
         (await PoActions().GetAsync(Manager(), new PoActionQuery(Division, Search: "5300002"))).Total.Should().Be(1);
         var transit = await PoActions().GetAsync(Manager(), new PoActionQuery(Division, Category: "In-Transit"));
         transit.Rows.Single().Entry.Details.Should().Be("Shipped 20 Nov");
+    }
+
+    [Fact]
+    public async Task PoActions_SearchFindsTheSupplierName()
+    {
+        _movex.Actions.Add(PoActionTestData.Action("5300001") with { SupplierName = "MOUSER ELECTRONICS" });
+        Action("5300002");
+
+        (await PoActions().GetAsync(Manager(), new PoActionQuery(Division, Search: "mouser"))).Rows
+            .Select(r => r.Row.Action.Ref.Po).Should().Equal("5300001");
+    }
+
+    [Fact]
+    public async Task PoActions_All_ReturnsEveryVisibleLine_IgnoringThePageSize()
+    {
+        foreach (var po in new[] { "5300001", "5300002", "5300003" }) Action(po);
+        Action("5300004", buyer: OtherBuyer);
+
+        var result = await PoActions().GetAsync(Buyer(), new PoActionQuery(Division, PageSize: 1, Page: 2, All: true));
+
+        result.Rows.Select(r => r.Row.Action.Ref.Po).Should().Equal("5300001", "5300002", "5300003");
+        result.Total.Should().Be(3);
     }
 
     [Fact]

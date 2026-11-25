@@ -66,12 +66,12 @@ public sealed class WorkbenchLiveMappingTests
         var action = WorkbenchLiveMapping.PoAction(Record(
             "5306540", 1m, 0m, "L01", "LDL2007167", "FILTER EMC CHIP", 4000m, 0m, "35",
             20260925m, 20261214m, 20261228m, 20270222m, 20270222m,
-            "CFTHUM", "SUP02", "L", 38m, PoActionCode.Defer, "B1", ""));
+            "CFTHUM", "SUP02", "L", 38m, PoActionCode.Defer, "B1", "", "SUPPLIER TWO PTY LTD"));
 
         action.Should().Be(new PoAction(new PoLineRef("5306540", 1, 0), "L01", "LDL2007167", "FILTER EMC CHIP",
             4000m, 0m, "35", new DateOnly(2026, 9, 25), new DateOnly(2026, 12, 14), new DateOnly(2026, 12, 28),
             new DateOnly(2027, 2, 22), new DateOnly(2027, 2, 22), "CFTHUM", "SUP02", "L", 38, PoActionCode.Defer,
-            "B1", null));
+            "B1", null, "SUPPLIER TWO PTY LTD"));
     }
 
     [Fact]
@@ -79,7 +79,7 @@ public sealed class WorkbenchLiveMappingTests
     {
         var action = WorkbenchLiveMapping.PoAction(Record(
             "J11305", 2m, 0m, "D01", "ITEM", null, 1m, 0m, "20", 0m, 20261201m, 0m, 0m, 0m,
-            null, "SUP01", "D", null, PoActionCode.Confirm, "", ""));
+            null, "SUP01", "D", null, PoActionCode.Confirm, "", "", null));
 
         action.Ref.Should().Be(new PoLineRef("J11305", 2, 0));
         action.WorkingDays.Should().BeNull();

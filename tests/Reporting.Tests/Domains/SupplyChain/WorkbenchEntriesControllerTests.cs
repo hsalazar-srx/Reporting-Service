@@ -180,6 +180,17 @@ public sealed class WorkbenchEntriesControllerTests : EntriesControllerTestBase
     }
 
     [Fact]
+    public void Categories_SayWhichViewsEachEntryIsOfferedOn()
+    {
+        Store.AddCategory("PO Released", null, [CategoryView.Ppw]);
+
+        var menu = Body<IReadOnlyList<CategoryDto>>(Controller().Categories(), 200);
+
+        menu.Single(c => c.Name == "PO Released").Views.Should().Equal("ppw");
+        menu.Single(c => c.Name == "Expediting").Views.Should().Equal("msp", "ppw", "po");
+    }
+
+    [Fact]
     public void Categories_WhenNotConfigured_Is503()
     {
         var result = Controller(configured: false).Categories();

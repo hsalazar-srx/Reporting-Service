@@ -76,6 +76,15 @@ public sealed class WorkbenchLiveQueriesTests
     }
 
     [Fact]
+    public void OpenPoActions_ReturnTheSupplierName_LastSoNoOtherColumnMoves()
+    {
+        var sql = PoActionQueries.Open("MVXCDTA", 100, "D").Sql;
+
+        sql.Should().Contain("S.IDSUNM AS SUNM");
+        sql.TrimEnd().Should().MatchRegex(@"TRIM\(SUNM\)\s+FROM WD$");
+    }
+
+    [Fact]
     public void OpenPoActions_FindTheMrpEntry_ByLineTimesAThousandPlusSubline()
     {
         var sql = PoActionQueries.Open("MVXCDTA", 100, "D").Sql;

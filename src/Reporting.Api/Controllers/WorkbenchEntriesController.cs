@@ -81,12 +81,13 @@ public sealed class WorkbenchEntriesController(
         var query = new LineQuery(request.Division.Trim(), OwnerCodes: null,
             Buyer: Blank(request.Buyer), Type: Blank(request.Type), Category: Blank(request.Category),
             Search: Blank(request.Search), IncludeGone: request.IncludeGone, Sort: sort,
-            Descending: request.Descending, Page: request.Page, PageSize: request.PageSize);
+            Descending: request.Descending, Page: request.Page, PageSize: request.PageSize, All: request.All);
 
         var result = await rows.GetRowsAsync(who, query, okNg, request.Refresh, card, cancellationToken).ConfigureAwait(false);
 
-        return Ok(new RowsResponse(result.Rows.Select(ToDto).ToList(), result.Total, query.EffectivePage,
-            query.EffectivePageSize, result.LiveAvailable, HttpContext.TraceIdentifier));
+        var (page, pageSize) = ListPaging.Reported(query.All, query.EffectivePage, query.EffectivePageSize, result.Total);
+        return Ok(new RowsResponse(result.Rows.Select(ToDto).ToList(), result.Total, page, pageSize,
+            result.LiveAvailable, HttpContext.TraceIdentifier));
     }
 
     /// <summary>
@@ -244,7 +245,10 @@ public sealed class WorkbenchEntriesController(
         return Task.FromResult<IActionResult>(Ok(new TrendResponse(days, HttpContext.TraceIdentifier)));
     }
 
-    /// <summary>The Category menu buyers choose from, in order. Retired entries are left out.</summary>
+    /// <summary>
+    /// The Category menu buyers choose from, in order, with the views each entry is offered on (msp, ppw, po).
+    /// Retired entries are left out.
+    /// </summary>
     /// <response code="200">The active menu.</response>
     /// <response code="503">The Workbench is not configured.</response>
     [HttpGet("categories")]
@@ -254,7 +258,7 @@ public sealed class WorkbenchEntriesController(
     {
         if (store is null) return NotConfigured();
 
-        IReadOnlyList<CategoryDto> menu = store.GetCategories().Select(c => new CategoryDto(c.Name, c.Example)).ToList();
+        IReadOnlyList<CategoryDto> menu = store.GetCategories().Select(c => new CategoryDto(c.Name, c.Example, c.Views)).ToList();
         return Ok(menu);
     }
 

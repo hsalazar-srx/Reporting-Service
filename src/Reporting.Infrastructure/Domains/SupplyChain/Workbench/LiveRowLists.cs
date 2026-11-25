@@ -16,6 +16,7 @@ public enum PlannedBuySort
 
 /// <summary>Which planned buys to list. Which buyers' buys a person may see comes from their role, not from here.</summary>
 /// <param name="WithinWindowOnly">Only buys due within the division's window: Stargile's plain PPW view.</param>
+/// <param name="All">Every matching buy in one answer, ignoring the page (as <see cref="LineQuery.All"/>).</param>
 public sealed record PlannedBuyQuery(
     string Division,
     string? Buyer = null,
@@ -25,7 +26,8 @@ public sealed record PlannedBuyQuery(
     PlannedBuySort Sort = PlannedBuySort.ReleaseDate,
     bool Descending = false,
     int Page = 1,
-    int PageSize = LineQuery.DefaultPageSize)
+    int PageSize = LineQuery.DefaultPageSize,
+    bool All = false)
 {
     public int EffectivePage => Math.Max(Page, 1);
     public int EffectivePageSize => PageSize < 1 ? LineQuery.DefaultPageSize : Math.Min(PageSize, LineQuery.MaxPageSize);
@@ -55,6 +57,7 @@ public enum PoActionSort
 
 /// <summary>Which open PO lines to list.</summary>
 /// <param name="Actions">Only these action codes (<see cref="PoActionCode"/>); null or empty = every action.</param>
+/// <param name="All">Every matching line in one answer, ignoring the page (as <see cref="LineQuery.All"/>).</param>
 public sealed record PoActionQuery(
     string Division,
     string? Buyer = null,
@@ -64,7 +67,8 @@ public sealed record PoActionQuery(
     PoActionSort Sort = PoActionSort.PoLine,
     bool Descending = false,
     int Page = 1,
-    int PageSize = LineQuery.DefaultPageSize)
+    int PageSize = LineQuery.DefaultPageSize,
+    bool All = false)
 {
     public int EffectivePage => Math.Max(Page, 1);
     public int EffectivePageSize => PageSize < 1 ? LineQuery.DefaultPageSize : Math.Min(PageSize, LineQuery.MaxPageSize);
@@ -92,9 +96,6 @@ internal static class LiveRowScope
     public static bool Matches(string? search, IEnumerable<string?> fields) =>
         string.IsNullOrWhiteSpace(search) ||
         fields.Any(f => f is not null && f.Contains(search.Trim(), StringComparison.OrdinalIgnoreCase));
-
-    public static IReadOnlyList<T> Page<T>(IReadOnlyList<T> rows, int page, int size) =>
-        rows.Skip((page - 1) * size).Take(size).ToList();
 }
 
 /// <summary>
@@ -150,7 +151,7 @@ public sealed class PlannedBuysService(
             .ToList();
 
         var sorted = Sort(listed, query.Sort, query.Descending);
-        return new PlannedBuyList(LiveRowScope.Page(sorted, query.EffectivePage, query.EffectivePageSize), sorted.Count,
+        return new PlannedBuyList(ListPaging.Take(sorted, query.All, query.EffectivePage, query.EffectivePageSize), sorted.Count,
             LiveAvailable: true);
     }
 
@@ -223,7 +224,8 @@ public sealed class PoActionsService(
             .Where(r => query.Buyer is null || LiveRowScope.Same(r.Action.Buyer, query.Buyer))
             .Where(r => actions is not { Count: > 0 } || actions.Contains(r.Action.ActionCode))
             .Where(r => LiveRowScope.Matches(query.Search,
-                [r.Action.Ref.ToString(), r.Action.Item, r.Action.ItemDescription, r.Action.Supplier, r.Action.Warehouse]))
+                [r.Action.Ref.ToString(), r.Action.Item, r.Action.ItemDescription, r.Action.Supplier, r.Action.SupplierName,
+                    r.Action.Warehouse]))
             .ToList();
 
         var entries = store.ReadEntries(query.Division, visible.Select(r => r.Action.Key).ToList());
@@ -233,7 +235,7 @@ public sealed class PoActionsService(
             .ToList();
 
         var sorted = Sort(listed, query.Sort, query.Descending);
-        return new PoActionList(LiveRowScope.Page(sorted, query.EffectivePage, query.EffectivePageSize), sorted.Count,
+        return new PoActionList(ListPaging.Take(sorted, query.All, query.EffectivePage, query.EffectivePageSize), sorted.Count,
             LiveAvailable: true);
     }
 
@@ -246,10 +248,15 @@ public sealed class PoActionsService(
     {
         if (lines.Count == 0) return new Dictionary<PoLineRef, PoActionRow>();
         var wanted = lines.ToHashSet();
-        var all = PoActionRules.OneRowPerPoLine(
-            await source.GetAsync(company, division, refresh, cancellationToken).ConfigureAwait(false));
-        return all.Where(r => wanted.Contains(r.Action.Ref)).ToDictionary(r => r.Action.Ref);
+        var all = await ForDivisionAsync(division, refresh, cancellationToken).ConfigureAwait(false);
+        return all.Where(pair => wanted.Contains(pair.Key)).ToDictionary(pair => pair.Key, pair => pair.Value);
     }
+
+    /// <summary>Every open PO line of the division with its action, by PO line. Throws if MOVEX cannot be read.</summary>
+    public async Task<IReadOnlyDictionary<PoLineRef, PoActionRow>> ForDivisionAsync(
+        string division, bool refresh = false, CancellationToken cancellationToken = default) =>
+        PoActionRules.OneRowPerPoLine(await source.GetAsync(company, division, refresh, cancellationToken).ConfigureAwait(false))
+            .ToDictionary(r => r.Action.Ref);
 
     /// <summary>The open PO line a note is being saved against (its buyer), or null. Throws if MOVEX cannot be read.</summary>
     public async Task<LineState?> FindLineAsync(string division, string lineKey, CancellationToken cancellationToken = default)

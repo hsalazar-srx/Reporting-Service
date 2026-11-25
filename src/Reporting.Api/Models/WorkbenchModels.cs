@@ -46,8 +46,8 @@ public sealed record EntryConflictResponse(
     string CorrelationId,
     DateTime Timestamp);
 
-/// <summary>One entry of the Category menu.</summary>
-public sealed record CategoryDto(string Name, string? Example);
+/// <summary>One entry of the Category menu. Views: where it is offered (msp, ppw, po), so each list shows its own reasons.</summary>
+public sealed record CategoryDto(string Name, string? Example, IReadOnlyList<string> Views);
 
 /// <summary>
 /// Query string of GET api/v1/supplychain/workbench/rows. Only <c>division</c> is required. Which lines a person
@@ -84,6 +84,9 @@ public sealed class RowsRequest
     public bool Refresh { get; set; }
     public int Page { get; set; } = 1;
     public int PageSize { get; set; } = Reporting.Infrastructure.Domains.SupplyChain.Workbench.LineQuery.DefaultPageSize;
+
+    /// <summary>Every matching line as one page (page and pageSize are ignored), for filtering in the browser.</summary>
+    public bool All { get; set; }
 }
 
 /// <summary>What MOVEX says about the line's PO now. Fields are null unless <paramref name="State"/> is "Found".</summary>
@@ -210,6 +213,9 @@ public sealed class PlannedBuysRequest
     public bool Refresh { get; set; }
     public int Page { get; set; } = 1;
     public int PageSize { get; set; } = Reporting.Infrastructure.Domains.SupplyChain.Workbench.LineQuery.DefaultPageSize;
+
+    /// <summary>Every matching buy as one page (page and pageSize are ignored), for filtering in the browser.</summary>
+    public bool All { get; set; }
 }
 
 /// <summary>
@@ -268,7 +274,7 @@ public sealed class PoActionsRequest
     public string? Division { get; set; }
     public string? Buyer { get; set; }
 
-    /// <summary>Text found in the PO line, item, its description, supplier or warehouse.</summary>
+    /// <summary>Text found in the PO line, item, its description, supplier code or name, or warehouse.</summary>
     public string? Search { get; set; }
     public string? Category { get; set; }
 
@@ -281,6 +287,9 @@ public sealed class PoActionsRequest
     public bool Refresh { get; set; }
     public int Page { get; set; } = 1;
     public int PageSize { get; set; } = Reporting.Infrastructure.Domains.SupplyChain.Workbench.LineQuery.DefaultPageSize;
+
+    /// <summary>Every matching line as one page (page and pageSize are ignored), for filtering in the browser.</summary>
+    public bool All { get; set; }
 }
 
 /// <summary>
@@ -307,6 +316,7 @@ public sealed record PoActionRowDto(
     DateOnly? DevConfirmDate,
     string? Buyer,
     string? Supplier,
+    string? SupplierName,
     int? WorkingDays,
     string Action,
     string ActionName,

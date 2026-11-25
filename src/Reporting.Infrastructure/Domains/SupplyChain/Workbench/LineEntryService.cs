@@ -146,10 +146,11 @@ public sealed class LineEntryService(WorkbenchStore store, SupplyChainRules rule
                     newValue = old;   // already on the line: valid even if the menu has since retired it
                 else
                 {
-                    newValue = tx.CanonicalCategory(value);
+                    var view = CategoryView.ForLineKey(lineKey);
+                    newValue = tx.CanonicalCategory(value, view);
                     if (newValue is null)
                         return new EntryUpdateResult(EntryUpdateStatus.InvalidCategory, current, field.ToString(),
-                            $"'{value}' is not on the Category menu.");
+                            $"'{value}' is not on the Category menu for {CategoryView.Describe(view)}.");
                 }
             }
 

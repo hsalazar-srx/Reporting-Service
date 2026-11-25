@@ -76,6 +76,85 @@ public sealed class LiveDivisionCacheTests
         (await cache.GetAsync("100|D", false, Load)).Should().Be("answer 1");
     }
 
+    // ---- several people at once: one MOVEX read, not one each ------------------------------------
+
+    /// <summary>A read that waits until the test lets it finish, so callers can pile up behind it.</summary>
+    private sealed class HeldRead
+    {
+        private readonly TaskCompletionSource<string> _answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int Started { get; private set; }
+
+        public Task<string> Load(CancellationToken _)
+        {
+            Started++;
+            return _answer.Task;
+        }
+
+        public void Finish(string answer) => _answer.SetResult(answer);
+        public void Fail(Exception e) => _answer.SetException(e);
+    }
+
+    [Fact]
+    public async Task AsksThatArriveWhileARead_IsRunning_ShareIt()
+    {
+        var cache = Cache();
+        var held = new HeldRead();
+
+        var first = cache.GetAsync("100|D", false, held.Load);
+        var second = cache.GetAsync("100|D", false, held.Load);
+        var third = cache.GetAsync("100|D", false, held.Load);
+        held.Finish("answer");
+
+        (await Task.WhenAll(first, second, third)).Should().OnlyContain(a => a == "answer");
+        held.Started.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task ASharedReadThatFails_FailsEveryoneWaiting_AndTheNextAskReadsAgain()
+    {
+        var cache = Cache();
+        var held = new HeldRead();
+
+        var first = cache.GetAsync("100|D", false, held.Load);
+        var second = cache.GetAsync("100|D", false, held.Load);
+        held.Fail(new TimeoutException("MOVEX did not answer."));
+
+        await first.Invoking(t => t).Should().ThrowAsync<TimeoutException>();
+        await second.Invoking(t => t).Should().ThrowAsync<TimeoutException>();
+        (await cache.GetAsync("100|D", false, Load)).Should().Be("answer 1");
+    }
+
+    [Fact]
+    public async Task OnePersonLeaving_DoesNotCancelTheReadForTheOthers()
+    {
+        var cache = Cache();
+        var held = new HeldRead();
+        using var leaving = new CancellationTokenSource();
+
+        var leaver = cache.GetAsync("100|D", false, held.Load, leaving.Token);
+        var stayer = cache.GetAsync("100|D", false, held.Load);
+        leaving.Cancel();
+        held.Finish("answer");
+
+        await leaver.Invoking(t => t).Should().ThrowAsync<OperationCanceledException>();
+        (await stayer).Should().Be("answer");
+    }
+
+    [Fact]
+    public async Task ARefresh_DoesNotJoinARead_ThatStartedBeforeIt()
+    {
+        var cache = Cache();
+        var held = new HeldRead();
+
+        var older = cache.GetAsync("100|D", false, held.Load);
+        var refreshed = await cache.GetAsync("100|D", refresh: true, Load);
+        held.Finish("older answer");
+        await older;
+
+        refreshed.Should().Be("answer 1");
+        (await cache.GetAsync("100|D", false, Load)).Should().Be("answer 1");   // the older read does not overwrite it
+    }
+
     [Fact]
     public async Task AZeroWindow_RemembersNothing()
     {

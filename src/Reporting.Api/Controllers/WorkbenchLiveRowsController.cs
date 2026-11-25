@@ -47,11 +47,12 @@ public sealed class WorkbenchLiveRowsController(
             return Error(400, "PARAMETER_VALIDATION_FAILED", $"sort must be one of: {NamesOf<PlannedBuySort>()}.");
 
         var query = new PlannedBuyQuery(division, Blank(request.Buyer), Blank(request.Search), Blank(request.Category),
-            request.WithinWindowOnly, sort, request.Descending, request.Page, request.PageSize);
+            request.WithinWindowOnly, sort, request.Descending, request.Page, request.PageSize, request.All);
         var result = await plannedBuys.GetAsync(Scoped(caller!), query, request.Refresh, cancellationToken).ConfigureAwait(false);
 
-        return Ok(new PlannedBuysResponse(result.Rows.Select(ToDto).ToList(), result.Total, query.EffectivePage,
-            query.EffectivePageSize, windowDays, result.LiveAvailable, HttpContext.TraceIdentifier));
+        var (page, pageSize) = ListPaging.Reported(query.All, query.EffectivePage, query.EffectivePageSize, result.Total);
+        return Ok(new PlannedBuysResponse(result.Rows.Select(ToDto).ToList(), result.Total, page, pageSize, windowDays,
+            result.LiveAvailable, HttpContext.TraceIdentifier));
     }
 
     /// <summary>
@@ -82,11 +83,12 @@ public sealed class WorkbenchLiveRowsController(
             return Error(400, "PARAMETER_VALIDATION_FAILED", $"sort must be one of: {NamesOf<PoActionSort>()}.");
 
         var query = new PoActionQuery(request.Division.Trim(), Blank(request.Buyer), Blank(request.Search),
-            Blank(request.Category), actions, sort, request.Descending, request.Page, request.PageSize);
+            Blank(request.Category), actions, sort, request.Descending, request.Page, request.PageSize, request.All);
         var result = await poActions.GetAsync(Scoped(caller!), query, request.Refresh, cancellationToken).ConfigureAwait(false);
 
-        return Ok(new PoActionsResponse(result.Rows.Select(ToDto).ToList(), result.Total, query.EffectivePage,
-            query.EffectivePageSize, ActionTypes, result.LiveAvailable, HttpContext.TraceIdentifier));
+        var (page, pageSize) = ListPaging.Reported(query.All, query.EffectivePage, query.EffectivePageSize, result.Total);
+        return Ok(new PoActionsResponse(result.Rows.Select(ToDto).ToList(), result.Total, page, pageSize, ActionTypes,
+            result.LiveAvailable, HttpContext.TraceIdentifier));
     }
 
     private static readonly IReadOnlyList<PoActionTypeDto> ActionTypes =
@@ -121,7 +123,7 @@ public sealed class WorkbenchLiveRowsController(
         var a = listed.Row.Action;
         return new PoActionRowDto(a.Key, a.Ref.ToString(), a.Warehouse, a.Facility, a.Item, a.ItemDescription, a.OrderQty,
             a.ReceivedQty, a.Status, a.OrderSent, a.RequestedDate, a.ConfirmedDate, a.NewRequiredDate, a.DevConfirmDate,
-            a.Buyer, a.Supplier, a.WorkingDays, a.ActionCode, PoActionMenu.NameOf(a.ActionCode), a.ReportAm,
+            a.Buyer, a.Supplier, a.SupplierName, a.WorkingDays, a.ActionCode, PoActionMenu.NameOf(a.ActionCode), a.ReportAm,
             a.MrpActionMessage, listed.Row.OtherMrpEntries, ToDto(listed.Entry));
     }
 

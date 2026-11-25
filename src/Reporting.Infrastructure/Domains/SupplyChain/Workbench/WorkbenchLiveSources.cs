@@ -28,12 +28,21 @@ public interface IPoActionSource
 /// A short memory per key (company + division) in front of a whole-division read, like
 /// <see cref="CachedLivePoLineSource"/>: paging, filtering and saving a note within the window cost one DB2 read.
 /// Refresh reads again and keeps the new answer. A failed read is passed on and nothing is remembered from it.
+///
+/// Asks that arrive while a read for the same key is running share it, so when the window ends and several people
+/// open a list at once, MOVEX is read once, not once each. The shared read is not cancelled when one asker leaves
+/// (it is bounded by the DB2 timeout and fills the memory for the others). A refresh starts its own read; a read that
+/// started earlier and finishes later never overwrites a newer answer.
 /// </summary>
 public sealed class LiveDivisionCache<T>
 {
+    private sealed record Kept(T Value, DateTime FetchedUtc, long Sequence);
+
     private readonly TimeSpan _window;
     private readonly Func<DateTime> _utcNow;
-    private readonly ConcurrentDictionary<string, (T Value, DateTime FetchedUtc)> _entries = new();
+    private readonly ConcurrentDictionary<string, Kept> _entries = new();
+    private readonly ConcurrentDictionary<string, Lazy<Task<Kept>>> _reading = new();
+    private long _sequence;
 
     /// <param name="window">How long an answer is kept. Zero turns the memory off; a negative window is refused.</param>
     public LiveDivisionCache(TimeSpan window, Func<DateTime>? utcNow = null)
@@ -49,9 +58,39 @@ public sealed class LiveDivisionCache<T>
         if (!refresh && _entries.TryGetValue(key, out var kept) && _utcNow() - kept.FetchedUtc < _window)
             return kept.Value;
 
-        var value = await load(cancellationToken).ConfigureAwait(false);
-        if (_window > TimeSpan.Zero) _entries[key] = (value, _utcNow());
-        return value;
+        Lazy<Task<Kept>> read;
+        if (refresh)
+        {
+            read = NewRead(key, load);
+            _reading[key] = read;   // later asks join the refresh, not an older read
+        }
+        else
+        {
+            read = _reading.GetOrAdd(key, k => NewRead(k, load));
+        }
+
+        return (await read.Value.WaitAsync(cancellationToken).ConfigureAwait(false)).Value;
+    }
+
+    private Lazy<Task<Kept>> NewRead(string key, Func<CancellationToken, Task<T>> load)
+    {
+        var sequence = Interlocked.Increment(ref _sequence);
+        Lazy<Task<Kept>>? self = null;
+        self = new Lazy<Task<Kept>>(async () =>
+        {
+            try
+            {
+                var kept = new Kept(await load(CancellationToken.None).ConfigureAwait(false), _utcNow(), sequence);
+                if (_window > TimeSpan.Zero)
+                    _entries.AddOrUpdate(key, kept, (_, current) => current.Sequence > sequence ? current : kept);
+                return kept;
+            }
+            finally
+            {
+                _reading.TryRemove(KeyValuePair.Create(key, self!));
+            }
+        });
+        return self;
     }
 }
 
@@ -81,7 +120,7 @@ public static class WorkbenchLiveMapping
         RequestedDate: Day(r, 10), ConfirmedDate: Day(r, 11), NewRequiredDate: Day(r, 12), DevConfirmDate: Day(r, 13),
         Buyer: Text(r, 14), Supplier: Text(r, 15), Facility: Text(r, 16) ?? string.Empty,
         WorkingDays: Whole(r, 17) is { } days ? (int)days : null, ActionCode: Text(r, 18) ?? PoActionCode.NoteNoAction,
-        ReportAm: Text(r, 19), MrpActionMessage: Text(r, 20));
+        ReportAm: Text(r, 19), MrpActionMessage: Text(r, 20), SupplierName: Text(r, 21));
 
     private static string? Text(IDataRecord r, int i)
     {

@@ -56,7 +56,7 @@ public sealed class WorkbenchEntriesSetupTests : IDisposable
 
         var menu = result.Should().BeAssignableTo<ObjectResult>().Subject.Value
             .Should().BeAssignableTo<IReadOnlyList<CategoryDto>>().Subject;
-        menu.Should().HaveCount(19);
+        menu.Should().HaveCount(CategoryMenu.Default.Count);
         menu.Select(c => c.Name).Should().Contain("Received");
     }
 
@@ -70,7 +70,7 @@ public sealed class WorkbenchEntriesSetupTests : IDisposable
         services.InitialiseWorkbenchEntries();   // a restart
 
         var store = services.GetRequiredService<WorkbenchStore>();
-        store.GetCategories(includeRetired: true).Should().HaveCount(19);
+        store.GetCategories(includeRetired: true).Should().HaveCount(CategoryMenu.Default.Count);
         store.GetCategories().Select(c => c.Name).Should().NotContain("Expediting");
     }
 

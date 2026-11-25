@@ -45,7 +45,8 @@ public sealed record DailyTotal(DateOnly Day, string Kind, string Bucket, int Co
 /// </summary>
 public sealed class WorkbenchStore(string databasePath, int busyTimeoutSeconds = 5)
 {
-    public const int SchemaVersion = 1;
+    /// <summary>1: first release. 2: Category entries say which views they are offered on (<see cref="CategoryView"/>).</summary>
+    public const int SchemaVersion = 2;
 
     private readonly string _connectionString = new SqliteConnectionStringBuilder
     {
@@ -157,11 +158,13 @@ public sealed class WorkbenchStore(string databasePath, int busyTimeoutSeconds =
             CREATE INDEX IF NOT EXISTS IX_EntryChange_Line ON EntryChange (Division, LineKey);
 
             -- The menu buyers choose a Category from. Retired entries stay so old values remain readable.
+            -- Views: where the entry is offered, comma-separated (msp, ppw, po).
             CREATE TABLE IF NOT EXISTS Category (
                 Name      TEXT NOT NULL COLLATE NOCASE PRIMARY KEY,
                 SortOrder INTEGER NOT NULL,
                 Example   TEXT,
-                IsActive  INTEGER NOT NULL DEFAULT 1);
+                IsActive  INTEGER NOT NULL DEFAULT 1,
+                Views     TEXT NOT NULL DEFAULT 'msp');
 
             -- Exceptions to "the Windows account name is the MOVEX buyer code" (people who cover several codes).
             CREATE TABLE IF NOT EXISTS BuyerAccount (
@@ -205,6 +208,43 @@ public sealed class WorkbenchStore(string databasePath, int busyTimeoutSeconds =
         else if (version > SchemaVersion)
             throw new InvalidOperationException(
                 $"Workbench database {databasePath} is schema version {version}; this build knows only up to {SchemaVersion}.");
+        else if (version < 2)
+            UpgradeToVersion2(connection);
+    }
+
+    /// <summary>
+    /// Schema 1 had one Category menu, for MSP lines. Its entries keep "msp"; the default menu's entries are then merged
+    /// in once: an existing name gains the default's views, a missing one is added at the end. Retired entries stay
+    /// retired. Runs in one transaction with the version change, so it happens exactly once.
+    /// </summary>
+    private static void UpgradeToVersion2(SqliteConnection connection)
+    {
+        using var transaction = connection.BeginTransaction();
+
+        var columns = connection.Query<string>("SELECT name FROM pragma_table_info('Category');", transaction: transaction);
+        if (!columns.Contains("Views", StringComparer.OrdinalIgnoreCase))
+            connection.Execute("ALTER TABLE Category ADD COLUMN Views TEXT NOT NULL DEFAULT 'msp';", transaction: transaction);
+
+        // An empty menu was never seeded: the seed at start-up fills it with the whole default menu.
+        if (connection.ExecuteScalar<long>("SELECT COUNT(*) FROM Category;", transaction: transaction) > 0)
+            foreach (var entry in CategoryMenu.Default)
+            {
+                var stored = connection.ExecuteScalar<string?>(
+                    "SELECT Views FROM Category WHERE Name = @name;", new { name = entry.Name }, transaction);
+                if (stored is not null)
+                    connection.Execute("UPDATE Category SET Views = @views WHERE Name = @name;",
+                        new { name = entry.Name, views = CategoryView.Join(CategoryView.Split(stored).Concat(entry.Views)) },
+                        transaction);
+                else
+                    connection.Execute("""
+                        INSERT INTO Category (Name, SortOrder, Example, IsActive, Views)
+                        SELECT @name, COALESCE(MAX(SortOrder), 0) + 1, @example, 1, @views FROM Category;
+                        """, new { name = entry.Name, example = entry.Example, views = CategoryView.Join(entry.Views) },
+                        transaction);
+            }
+
+        connection.Execute("UPDATE SchemaInfo SET Version = 2;", transaction: transaction);
+        transaction.Commit();
     }
 
     // ---- Reading lines -------------------------------------------------------------------------
@@ -401,7 +441,7 @@ public sealed class WorkbenchStore(string databasePath, int busyTimeoutSeconds =
     // ---- Category menu -------------------------------------------------------------------------
 
     /// <summary>Fills an empty menu. Does nothing once it has any entry, so managers' changes survive a restart.</summary>
-    public void SeedCategories(IEnumerable<(string Name, string? Example)> entries)
+    public void SeedCategories(IEnumerable<CategorySeed> entries)
     {
         using var connection = Open();
         using var transaction = connection.BeginTransaction();
@@ -409,35 +449,45 @@ public sealed class WorkbenchStore(string databasePath, int busyTimeoutSeconds =
 
         var order = 0;
         connection.Execute(
-            "INSERT INTO Category (Name, SortOrder, Example, IsActive) VALUES (@Name, @SortOrder, @Example, 1);",
-            entries.Select(e => new { Name = e.Name.Trim(), SortOrder = ++order, e.Example }),
+            "INSERT INTO Category (Name, SortOrder, Example, IsActive, Views) VALUES (@Name, @SortOrder, @Example, 1, @Views);",
+            entries.Select(e => new { Name = e.Name.Trim(), SortOrder = ++order, e.Example, Views = CategoryView.Join(e.Views) }),
             transaction);
         transaction.Commit();
     }
 
-    /// <summary>The menu in order. Retired entries are left out unless asked for.</summary>
+    /// <summary>The same, for entries that apply everywhere: each is offered on every view.</summary>
+    public void SeedCategories(IEnumerable<(string Name, string? Example)> entries) =>
+        SeedCategories(entries.Select(e => new CategorySeed(e.Name, e.Example, CategoryView.All)));
+
+    /// <summary>The menu in order, with each entry's views. Retired entries are left out unless asked for.</summary>
     public IReadOnlyList<CategoryEntry> GetCategories(bool includeRetired = false)
     {
         using var connection = Open();
         return connection
-            .Query<(string Name, string? Example, long IsActive)>(
-                "SELECT Name, Example, IsActive FROM Category WHERE IsActive = 1 OR @includeRetired = 1 ORDER BY SortOrder;",
+            .Query<(string Name, string? Example, long IsActive, string Views)>(
+                "SELECT Name, Example, IsActive, Views FROM Category WHERE IsActive = 1 OR @includeRetired = 1 ORDER BY SortOrder;",
                 new { includeRetired = includeRetired ? 1 : 0 })
-            .Select(c => new CategoryEntry(c.Name, c.Example, c.IsActive == 1))
+            .Select(c => new CategoryEntry(c.Name, c.Example, c.IsActive == 1, CategoryView.Split(c.Views)))
             .ToList();
     }
 
-    /// <summary>Adds an entry at the end of the menu. False if the name is already there, whatever its case.</summary>
-    public bool AddCategory(string name, string? example)
+    /// <summary>
+    /// Adds an entry at the end of the menu, offered on <paramref name="views"/> (every view if none are given).
+    /// False if the name is already there, whatever its case.
+    /// </summary>
+    public bool AddCategory(string name, string? example, IReadOnlyCollection<string>? views = null)
     {
         if (string.IsNullOrWhiteSpace(name))
             throw new ArgumentException("A category needs a name.", nameof(name));
+        var stored = CategoryView.Join(views is { Count: > 0 } ? views : CategoryView.All);
+        if (stored.Length == 0)
+            throw new ArgumentException($"Views must be among: {string.Join(", ", CategoryView.All)}.", nameof(views));
 
         using var connection = Open();
         return connection.Execute("""
-            INSERT OR IGNORE INTO Category (Name, SortOrder, Example, IsActive)
-            SELECT @name, COALESCE(MAX(SortOrder), 0) + 1, @example, 1 FROM Category;
-            """, new { name = name.Trim(), example }) > 0;
+            INSERT OR IGNORE INTO Category (Name, SortOrder, Example, IsActive, Views)
+            SELECT @name, COALESCE(MAX(SortOrder), 0) + 1, @example, 1, @views FROM Category;
+            """, new { name = name.Trim(), example, views = stored }) > 0;
     }
 
     /// <summary>
@@ -450,13 +500,24 @@ public sealed class WorkbenchStore(string databasePath, int busyTimeoutSeconds =
         return connection.Execute("UPDATE Category SET IsActive = 0 WHERE Name = @name;", new { name = name.Trim() }) > 0;
     }
 
-    /// <summary>The menu's own spelling of an active entry, or null if the name isn't on the menu (or was retired).</summary>
-    public string? CanonicalCategory(string? name)
+    /// <summary>
+    /// The menu's own spelling of an active entry, or null if the name isn't on the menu (or was retired), or is not
+    /// offered on <paramref name="view"/> when one is given.
+    /// </summary>
+    public string? CanonicalCategory(string? name, string? view = null)
+    {
+        using var connection = Open();
+        return FindCategory(connection, null, name, view);
+    }
+
+    /// <summary>Shared with <see cref="EntryTransaction"/>, which looks the name up inside its own transaction.</summary>
+    internal static string? FindCategory(SqliteConnection connection, SqliteTransaction? transaction, string? name, string? view)
     {
         if (string.IsNullOrWhiteSpace(name)) return null;
-        using var connection = Open();
-        return connection.ExecuteScalar<string?>(
-            "SELECT Name FROM Category WHERE Name = @name AND IsActive = 1;", new { name = name.Trim() });
+        var found = connection.Query<(string Name, string Views)>(
+            "SELECT Name, Views FROM Category WHERE Name = @name AND IsActive = 1;", new { name = name.Trim() }, transaction)
+            .FirstOrDefault();
+        return found.Name is not null && (view is null || CategoryView.Split(found.Views).Contains(view)) ? found.Name : null;
     }
 
     // ---- Buyer accounts ------------------------------------------------------------------------

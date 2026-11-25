@@ -25,11 +25,102 @@ public sealed class CategoryMenuTests : IDisposable
                 File.Delete(file);
     }
 
+    private static IEnumerable<string> DefaultFor(string view) =>
+        CategoryMenu.Default.Where(c => c.Views.Contains(view)).Select(c => c.Name);
+
     [Fact]
-    public void DefaultMenu_Has19Entries_IncludingTheOkCategory()
+    public void DefaultMenu_ForMspLines_IsTheWorkbooksMenu_IncludingTheOkCategory()
     {
-        CategoryMenu.Default.Should().HaveCount(19);
-        CategoryMenu.Default.Select(c => c.Name).Should().OnlyHaveUniqueItems().And.Contain("Received");
+        // The 19 entries of the "Category Menu" tab of the WW41 MSP workbook.
+        DefaultFor(CategoryView.Msp).Should().HaveCount(19).And.Contain("Received");
+        CategoryMenu.Default.Select(c => c.Name).Should().OnlyHaveUniqueItems();
+        CategoryMenu.Default.Should().OnlyContain(c => c.Views.Count > 0 && c.Views.All(CategoryView.IsKnown));
+    }
+
+    [Fact]
+    public void DefaultMenu_ForPlannedBuys_IsThePpwKpiReasonCodes()
+    {
+        // "KPI code" tab of the PPW workbook (codes effective 22 Jul 2024), plus "PO Released", the most used value.
+        DefaultFor(CategoryView.Ppw).Should().BeEquivalentTo(
+            "EOL Component/EOL Project/MPN Issue",
+            "NPI/ECN/Pending First Article Inspection",
+            "Attrition/Pending Demand Close Short",
+            "Pending PPV/Excess Approval/Pending Quote from MQA/Pending STD Cost update",
+            "Customer Supply",
+            "LT Improvement/BIM/To be STP",
+            "On Hold - Management Direction",
+            "Pending Supplier/Pending Buyer Action",
+            "PO Released");
+    }
+
+    [Fact]
+    public void DefaultMenu_ForOpenPoLines_IsTheOpoPpcReasonCodes()
+    {
+        // "reason code" tab of the OPO workbook, every action type's list together.
+        DefaultFor(CategoryView.Po).Should().BeEquivalentTo(
+            "Credit Hold", "Part On Allocation", "Pending Supplier/Pending Buyer Action", "Expedition In Progress",
+            "Customer Supply", "Executed", "Others", "NCNR / Out of Reschedule / Cancellation Windows", "Part In-Transit",
+            "Pending Plant's Feedback", "TT Payment", "Pending EQ/First Article Inspection", "Buyer Missed Out",
+            "Pending Supplier", "Pricing/MOQ/MFR/MPN/NRND Issue", "NCNR pending approval", "Others-Please explain");
+    }
+
+    [Fact]
+    public void DefaultMenu_ReusesOneEntry_WhereTheSheetsUseTheSameWords()
+    {
+        CategoryMenu.Default.Single(c => c.Name == "Customer Supply").Views
+            .Should().BeEquivalentTo(CategoryView.Msp, CategoryView.Ppw, CategoryView.Po);
+        CategoryMenu.Default.Single(c => c.Name == "Received").Views.Should().Equal(CategoryView.Msp);
+    }
+
+    [Fact]
+    public void Seed_KeepsEachEntrysViews()
+    {
+        _store.SeedCategories([
+            new CategorySeed("Received", null, [CategoryView.Msp]),
+            new CategorySeed("Customer Supply", null, [CategoryView.Msp, CategoryView.Po]),
+        ]);
+
+        _store.GetCategories().Select(c => (c.Name, string.Join(",", c.Views)))
+            .Should().Equal(("Received", "msp"), ("Customer Supply", "msp,po"));
+    }
+
+    [Fact]
+    public void Seed_WithoutViews_OffersTheEntryOnEveryView()
+    {
+        _store.SeedCategories([("Expediting", null)]);
+
+        _store.GetCategories().Single().Views.Should().Equal(CategoryView.All);
+    }
+
+    [Fact]
+    public void CanonicalCategory_ForAView_OnlyFindsEntriesOfferedThere()
+    {
+        _store.SeedCategories([
+            new CategorySeed("Received", null, [CategoryView.Msp]),
+            new CategorySeed("Executed", null, [CategoryView.Po]),
+        ]);
+
+        _store.CanonicalCategory("received", CategoryView.Msp).Should().Be("Received");
+        _store.CanonicalCategory("received", CategoryView.Po).Should().BeNull();
+        _store.CanonicalCategory("EXECUTED", CategoryView.Po).Should().Be("Executed");
+        _store.CanonicalCategory("Executed", CategoryView.Ppw).Should().BeNull();
+    }
+
+    [Fact]
+    public void Add_WithViews_OffersTheEntryOnThoseViewsOnly()
+    {
+        _store.AddCategory("PO Released", null, [CategoryView.Ppw]).Should().BeTrue();
+
+        _store.GetCategories().Single().Views.Should().Equal(CategoryView.Ppw);
+    }
+
+    [Theory]
+    [InlineData("9118010|ITEM1|1", CategoryView.Msp)]
+    [InlineData("PPW|D01|LFHY410004", CategoryView.Ppw)]
+    [InlineData("PO|5306540.1.0", CategoryView.Po)]
+    public void TheViewOfARow_ComesFromItsKey(string lineKey, string view)
+    {
+        CategoryView.ForLineKey(lineKey).Should().Be(view);
     }
 
     [Fact]

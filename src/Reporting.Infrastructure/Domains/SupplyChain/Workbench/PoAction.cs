@@ -14,6 +14,7 @@ namespace Reporting.Infrastructure.Domains.SupplyChain.Workbench;
 /// <see cref="PoActionMenu.NameOf"/>.</param>
 /// <param name="ReportAm">The report's "Action message (AM)" column: B7, B3, B1 or blank.</param>
 /// <param name="MrpActionMessage">MRP's own action message on the line (<c>MITPLO.MOACTP</c>), blank if none.</param>
+/// <param name="SupplierName">The supplier's name (<c>CIDMAS.IDSUNM</c>): buyers' OPO sheets filter on it. Not in the report's view.</param>
 public sealed record PoAction(
     PoLineRef Ref,
     string Warehouse,
@@ -33,7 +34,8 @@ public sealed record PoAction(
     int? WorkingDays,
     string ActionCode,
     string? ReportAm,
-    string? MrpActionMessage)
+    string? MrpActionMessage,
+    string? SupplierName = null)
 {
     /// <summary>The key notes are kept under.</summary>
     public string Key => PoActionKey.For(Ref);
