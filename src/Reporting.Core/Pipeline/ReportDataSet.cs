@@ -18,6 +18,12 @@ public sealed record ReportDataSet
     /// </summary>
     public required DateTime ExecutedAtUtc { get; init; }
 
+    /// <summary>
+    /// Optional business-date cutoff for filename and report presentation.
+    /// When set, this replaces ExecutedAtUtc for as-of filenames.
+    /// </summary>
+    public DateTime? AsAtDate { get; init; }
+
     /// <summary>Ordered column names corresponding to each row's keys.</summary>
     public IReadOnlyList<string> Columns { get; init; } = [];
 

@@ -87,7 +87,7 @@
     {
       "id": "finance.inventory-valuation",
       "displayName": "Inventory Valuation",
-      "description": "What the stock on hand actually cost, in AUD. Walks each item's receipts newest to oldest until they cover the stock on hand (FIFO layers), corrects each layer's cost for the exchange rate on the day Movex recalculated the weighted average cost, and revalues at the latest rate. You can adjust the book rates and the material overhead before running. Four sheets: Summary, FIFO Layers, Reconciliation against Movex, and Assumptions. Based on Karen Lewin's valuation SQL (13 Oct, with her 16 Oct standard-cost revision); pending Finance validation.",
+      "description": "What the stock on hand cost in AUD as at a valuation date. Walks each item's receipts newest to oldest until they cover the reconstructed stock on hand (FIFO layers), corrects each layer's cost for the exchange rate on the day Movex recalculated the weighted average cost, and revalues at the latest rate on or before the valuation date. Blank uses today's date. You can adjust the book rates and material overhead before running. Four sheets: Summary, FIFO Layers, Reconciliation against Movex, and Assumptions. Based on Karen Lewin's valuation SQL (13 Oct, with her 16 Oct standard-cost revision); pending Finance validation.",
       "domain": "Finance",
       "category": "Inventory Valuation",
       "requiredRole": "Reporting_Finance_Management",
@@ -125,6 +125,13 @@
             "MRB"
           ],
           "description": "Warehouses to include (facility D). All four by default."
+        },
+        {
+          "name": "valuationDate",
+          "displayName": "Valuation date",
+          "type": "date",
+          "required": false,
+          "description": "Include stock and history up to this date, inclusive. Leave blank for today's date."
         },
         {
           "name": "itemNumber",

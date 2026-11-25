@@ -33,7 +33,8 @@ public sealed class JsonRenderer : IRenderer
         var json = JsonSerializer.Serialize(payload, _options);
         var bytes = Encoding.UTF8.GetBytes(json);
 
-        var fileName = $"{report.Id}-{dataSet.ExecutedAtUtc:yyyy-MM-dd}.json";
+        var fileDate = dataSet.AsAtDate?.Date ?? dataSet.ExecutedAtUtc.Date;
+        var fileName = $"{report.Id}-{fileDate:yyyy-MM-dd}.json";
 
         return Task.FromResult(new ReportOutput
         {

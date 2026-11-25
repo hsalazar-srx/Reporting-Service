@@ -14,6 +14,7 @@
 --                               with literal rates
 --   {{RATE_DIVISION}}           CCURRA division (was the literal 'D')       - config
 --   {{SPOT_RATE_TYPE}}          CCURRA spot rate type (was the literal '99') - config
+--   {{VALUATION_DATE}}          MOVEX YYYYMMDD valuation cutoff - today if omitted
 --   {{ROW_CAP}}                 FETCH FIRST maxRows+1 ROWS ONLY
 -- See the original file for the full column and formula commentary.
 -- =============================================================================
@@ -178,7 +179,7 @@ FROM (
             IB.MBWHLO                           AS WAREHOUSE,
             IB.MBITNO                           AS ITEM_NO,
             RTRIM(LTRIM(ITM.MMITDS))            AS ITEM_DESCRIPTION,
-            IB.MBSTQT                           AS SOH_QUANTITY,
+            IB.SOH_QUANTITY                     AS SOH_QUANTITY,
             COALESCE(AV.A7MFCO, 0)              AS ACQUISITION_COST,
             COALESCE(AV.A7APPR, 0)              AS NEW_AVG_COST,
             COALESCE(ITM.MMCUCD, '')            AS ITEM_CURRENCY,
@@ -202,7 +203,31 @@ FROM (
             AV.A7RGDT                           AS ENTRY_DATE,
             AV.A7RGTM                           AS ENTRY_TIME,
             AV.A7TMSX                           AS TIME_SUFFIX
-        FROM {{SCHEMA}}.MITBAL IB
+        FROM (
+            SELECT
+                IB.MBCONO AS MBCONO,
+                IB.MBFACI AS MBFACI,
+                IB.MBWHLO AS MBWHLO,
+                IB.MBITNO AS MBITNO,
+                IB.MBSTQT - COALESCE(SUM(AV3.A7TRQT), 0) AS SOH_QUANTITY
+            FROM {{SCHEMA}}.MITBAL IB
+            LEFT JOIN {{SCHEMA}}.FCAAVP AV3
+                   ON AV3.A7CONO = IB.MBCONO
+                  AND AV3.A7FACI = IB.MBFACI
+                  AND AV3.A7ITNO = IB.MBITNO
+                  AND AV3.A7TRQT > 0
+                  AND AV3.A7TRDT > {{VALUATION_DATE}}
+            WHERE IB.MBCONO = {{CONO}}
+              AND IB.MBFACI = 'D'
+              AND IB.MBWHLO IN ({{WAREHOUSES}})
+              AND IB.MBSTAT = '20'
+            GROUP BY
+                IB.MBCONO,
+                IB.MBFACI,
+                IB.MBWHLO,
+                IB.MBITNO,
+                IB.MBSTQT
+        ) IB
         LEFT JOIN {{SCHEMA}}.MITMAS ITM
                ON ITM.MMCONO = IB.MBCONO
               AND ITM.MMITNO = IB.MBITNO
@@ -234,6 +259,7 @@ FROM (
                AND AV.A7FACI = IB.MBFACI
                AND AV.A7ITNO = IB.MBITNO
                AND AV.A7TRQT > 0
+                       AND AV.A7TRDT <= {{VALUATION_DATE}}
         LEFT JOIN {{SCHEMA}}.CIDMAS SM
                ON SM.IDCONO = IB.MBCONO
               AND SM.IDSUNO  = AV.A7SUNO
@@ -257,9 +283,7 @@ FROM (
               AND AV.A7GTYP  = 'IM'
         WHERE IB.MBCONO = {{CONO}}
           AND IB.MBFACI = 'D'
-          AND IB.MBWHLO IN ({{WAREHOUSES}})
-          AND IB.MBSTAT = '20'
-          AND IB.MBSTQT > 0
+          AND IB.SOH_QUANTITY > 0
           AND AV.A7TRDT IS NOT NULL
           {{FILTERS}}
     ) L
@@ -284,8 +308,7 @@ LEFT JOIN {{SCHEMA}}.CCURRA AVFX
                                   END
           )
 
--- Revaluation rate: the latest spot rate, as in the original (the revaluation date option
--- we had added was removed)
+-- Revaluation rate: the latest spot rate on or before the selected valuation date.
 LEFT JOIN {{SCHEMA}}.CCURRA CRFX
        ON CRFX.CUCONO = {{CONO}}
       AND CRFX.CUDIVI = '{{RATE_DIVISION}}'
@@ -298,6 +321,7 @@ LEFT JOIN {{SCHEMA}}.CCURRA CRFX
                 AND CR2.CUDIVI = '{{RATE_DIVISION}}'
                 AND CR2.CUCRTP = '{{SPOT_RATE_TYPE}}'
                 AND CR2.CUCUCD = BASE.TRN_CURRENCY
+                AND CR2.CUCUTD <= {{VALUATION_DATE}}
           )
 
 WHERE BASE.RUNNING_TOTAL_BEFORE < BASE.SOH_QUANTITY
@@ -309,8 +333,8 @@ SELECT
     IB.MBWHLO                               AS WAREHOUSE,
     IB.MBITNO                               AS ITEM_NO,
     RTRIM(LTRIM(ITM.MMITDS))                AS ITEM_DESCRIPTION,
-    IB.MBSTQT                               AS SOH_QUANTITY,
-    IB.MBSTQT                               AS LAYER_QTY,
+    IB.SOH_QUANTITY                         AS SOH_QUANTITY,
+    IB.SOH_QUANTITY                         AS LAYER_QTY,
     CASE
         WHEN COALESCE(ITM.MMCUCD, '') = 'AUD'
             THEN COALESCE(ITM.MMPUPR, 0)
@@ -328,24 +352,24 @@ SELECT
     CAST(NULL AS DECIMAL(17,4))             AS TRANSACTION_QTY,
     CASE
         WHEN COALESCE(ITM.MMCUCD, '') = 'AUD'
-            THEN IB.MBSTQT * COALESCE(ITM.MMPUPR, 0)
+            THEN IB.SOH_QUANTITY * COALESCE(ITM.MMPUPR, 0)
         WHEN COALESCE(FBFX.CUARAT, 0) > 0
-            THEN IB.MBSTQT
+            THEN IB.SOH_QUANTITY
                  * COALESCE(ITM.MMPUPR, 0)
                  * {{BOOK_RATE:COALESCE(ITM.MMCUCD, '')}}
                  / FBFX.CUARAT
-        ELSE IB.MBSTQT * COALESCE(ITM.MMPUPR, 0)
+        ELSE IB.SOH_QUANTITY * COALESCE(ITM.MMPUPR, 0)
     END                                     AS STOCK_VALUE_AT_ACQUISITION_RATE,
     COALESCE(CUFX.CUARAT, 0)                AS CURRENT_SPOT_RATE,
     CASE
         WHEN COALESCE(ITM.MMCUCD, '') = 'AUD'
-            THEN IB.MBSTQT * COALESCE(ITM.MMPUPR, 0)
+            THEN IB.SOH_QUANTITY * COALESCE(ITM.MMPUPR, 0)
         WHEN COALESCE(CUFX.CUARAT, 0) > 0
-            THEN IB.MBSTQT
+            THEN IB.SOH_QUANTITY
                  * COALESCE(ITM.MMPUPR, 0)
                  * {{BOOK_RATE:COALESCE(ITM.MMCUCD, '')}}
                  / CUFX.CUARAT
-        ELSE IB.MBSTQT * COALESCE(ITM.MMPUPR, 0)
+        ELSE IB.SOH_QUANTITY * COALESCE(ITM.MMPUPR, 0)
     END                                     AS STOCK_VALUE_AT_CURRENT_RATE,
     CAST(NULL AS VARCHAR(10))               AS SUPPLIER_CODE,
     CAST(NULL AS VARCHAR(36))               AS SUPPLIER_NAME,
@@ -356,15 +380,38 @@ SELECT
     -- Part A. UNION ALL pairs columns by position; in the original they landed under
     -- ENTRY_TIME / TIME_SUFFIX and the real columns came out blank.
     COALESCE(STD.KOCSU1, 0)                 AS STANDARD_COST,
-    IB.MBSTQT
-        * COALESCE(STD.KOCSU1, 0)           AS MOVEX_STOCK_VALUE,
+    IB.SOH_QUANTITY * COALESCE(STD.KOCSU1, 0) AS MOVEX_STOCK_VALUE,
     CAST(NULL AS INTEGER)                   AS ENTRY_DATE,
     CAST(NULL AS INTEGER)                   AS ENTRY_TIME,
     CAST(NULL AS INTEGER)                   AS TIME_SUFFIX,
     -- [CHANGED] new column
     'No history - purchase price'           AS VALUE_SOURCE
 
-FROM {{SCHEMA}}.MITBAL IB
+FROM (
+    SELECT
+        IB.MBCONO AS MBCONO,
+        IB.MBFACI AS MBFACI,
+        IB.MBWHLO AS MBWHLO,
+        IB.MBITNO AS MBITNO,
+        IB.MBSTQT - COALESCE(SUM(AV3.A7TRQT), 0) AS SOH_QUANTITY
+    FROM {{SCHEMA}}.MITBAL IB
+    LEFT JOIN {{SCHEMA}}.FCAAVP AV3
+           ON AV3.A7CONO = IB.MBCONO
+          AND AV3.A7FACI = IB.MBFACI
+          AND AV3.A7ITNO = IB.MBITNO
+          AND AV3.A7TRQT > 0
+          AND AV3.A7TRDT > {{VALUATION_DATE}}
+    WHERE IB.MBCONO = {{CONO}}
+      AND IB.MBFACI = 'D'
+      AND IB.MBWHLO IN ({{WAREHOUSES}})
+      AND IB.MBSTAT = '20'
+    GROUP BY
+        IB.MBCONO,
+        IB.MBFACI,
+        IB.MBWHLO,
+        IB.MBITNO,
+        IB.MBSTQT
+) IB
 
 LEFT JOIN {{SCHEMA}}.MITMAS ITM
        ON ITM.MMCONO = IB.MBCONO
@@ -406,6 +453,7 @@ LEFT JOIN {{SCHEMA}}.CCURRA FBFX
                 AND FB2.CUDIVI = '{{RATE_DIVISION}}'
                 AND FB2.CUCRTP = '{{SPOT_RATE_TYPE}}'
                 AND FB2.CUCUCD = ITM.MMCUCD
+                AND FB2.CUCUTD <= {{VALUATION_DATE}}
           )
 
 LEFT JOIN {{SCHEMA}}.CCURRA CUFX
@@ -420,13 +468,12 @@ LEFT JOIN {{SCHEMA}}.CCURRA CUFX
                 AND CU2.CUDIVI = '{{RATE_DIVISION}}'
                 AND CU2.CUCRTP = '{{SPOT_RATE_TYPE}}'
                 AND CU2.CUCUCD = ITM.MMCUCD
+                AND CU2.CUCUTD <= {{VALUATION_DATE}}
           )
 
 WHERE IB.MBCONO = {{CONO}}
   AND IB.MBFACI = 'D'
-  AND IB.MBWHLO IN ({{WAREHOUSES}})
-  AND IB.MBSTAT = '20'
-  AND IB.MBSTQT > 0
+  AND IB.SOH_QUANTITY > 0
   AND NOT EXISTS (
           SELECT 1
           FROM {{SCHEMA}}.FCAAVP AV2
@@ -434,6 +481,7 @@ WHERE IB.MBCONO = {{CONO}}
             AND AV2.A7FACI = IB.MBFACI
             AND AV2.A7ITNO = IB.MBITNO
             AND AV2.A7TRQT > 0
+            AND AV2.A7TRDT <= {{VALUATION_DATE}}
       )
   {{FILTERS}}
 

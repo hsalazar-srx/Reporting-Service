@@ -41,7 +41,8 @@ public sealed class ExcelRenderer : IRenderer
         workbook.SaveAs(stream);
         var bytes = stream.ToArray();
 
-        var fileName = $"{report.Id}-{dataSet.ExecutedAtUtc:yyyy-MM-dd}.xlsx";
+        var fileDate = dataSet.AsAtDate?.Date ?? dataSet.ExecutedAtUtc.Date;
+        var fileName = $"{report.Id}-{fileDate:yyyy-MM-dd}.xlsx";
 
         return Task.FromResult(new ReportOutput
         {

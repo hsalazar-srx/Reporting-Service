@@ -216,4 +216,17 @@ public sealed class ExcelRendererTests
         output.FileName.Should().Contain("cost.test");
         output.FileName.Should().Contain("2026-04-15");
     }
+
+    [Fact]
+    public async Task RenderAsync_UsesAsAtDateInFileName_WhenProvided()
+    {
+        var dataSet = MakeDataSet() with
+        {
+            AsAtDate = new DateTime(2026, 9, 30)
+        };
+        var renderer = new ExcelRenderer();
+        var output = await renderer.RenderAsync(dataSet, MakeReport());
+
+        output.FileName.Should().Be("cost.test-2026-09-30.xlsx");
+    }
 }

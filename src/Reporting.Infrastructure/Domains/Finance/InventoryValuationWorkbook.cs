@@ -56,6 +56,7 @@ public static class InventoryValuationWorkbook
         {
             ReportId = reportId,
             ExecutedAtUtc = executedAtUtc,
+            AsAtDate = run.ValuationDate,
             Columns = SummaryColumns,
             Rows = items.Select(i => SummaryRow(i, run.MaterialOverheadPercent)).ToList(),
             NonSummableColumns = ["Current WAC (book rate)", "Standard cost"],
@@ -200,11 +201,13 @@ public static class InventoryValuationWorkbook
             ("Company", run.Company),
             ("DB2 schema", run.Schema),
             ("Facility", "D"),
+            ("Valuation date", run.ValuationDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)),
             ("Warehouses", string.Join(", ", run.Warehouses)),
             ("Item number filter", run.ItemNumber ?? "All items"),
             ("Item group filter", run.ItemGroup ?? "All item groups"),
-            ("Stock included", "Stock status 20 with quantity on hand > 0 (current — not as at a past date)"),
-            ("Revaluation rate", $"Latest available spot rate (type {run.SpotRateType})"),
+            ("Stock included", "Stock status 20 with quantity on hand > 0, reconstructed at the valuation date " +
+                               "by reversing FCAAVP receipts after that date"),
+            ("Revaluation rate", $"Latest available spot rate on or before the valuation date (type {run.SpotRateType})"),
             ("Acquisition rate", "Spot rate on or before each layer's WAC recalculation date (A7RGDT)"),
             ("Exchange rates", $"Spot rate type {run.SpotRateType}, CCURRA division {run.RateDivision}. " +
                                "Book rates were entered on the report page, not read from CCURRA."),
@@ -238,7 +241,7 @@ public static class InventoryValuationWorkbook
             ("[CHANGED] from the original", "MOVEX_STOCK_VALUE shown on each item's first layer row only (it repeated " +
                                             "on every row, so totalling it overstated the value)"),
             ("[CHANGED] from the original", "VALUE_SOURCE column added; book rates are report parameters (defaults from the catalog) instead of " +
-                                            "literals repeated in the SQL; the revaluation date option was removed again"),
+                                            "literals repeated in the SQL; the valuation date now applies to stock, history and revaluation rates"),
         ]);
 
         return rows.Select(r => (IReadOnlyDictionary<string, object?>)new Dictionary<string, object?>
