@@ -59,6 +59,18 @@ $k = ((dotnet user-secrets list --project src/Reporting.Api | Select-String '^Ap
 Why the portal behaves the way it does, and every symptom-to-fix, is in SM-Portal's
 [REPORTS_LOCAL_DEVELOPMENT.md](../../SM-Portal/docs/REPORTS_LOCAL_DEVELOPMENT.md).
 
+**Supply Chain Workbench locally** — the Workbench is on when `WorkbenchSync:DatabasePath` is set (in user-secrets),
+for example `%LOCALAPPDATA%\Reporting-Service\supplychain.db`. Keep the sync off (`WorkbenchSync:Enabled=false`) unless
+you mean to load MSP files. Two things to know:
+
+- **Run both repositories from matching branches.** SM-Portal's PPW Planned Buys and Open PO Actions views need this
+  service's `planned-buys` and `po-actions` (from the Workbench release of 2026-11-25). A newer portal against an older
+  Reporting-Service shows those two views as failed, while MSP lines still load.
+- **The data file's schema only moves forward.** The first run of a build with a newer schema upgrades the file, and
+  older builds then log `Workbench database … is schema version 2; this build knows only up to 1` at startup; the
+  Workbench calls fail, reports still work. To run an older branch, point `DatabasePath` at a separate copy of the file
+  (`$env:WorkbenchSync__DatabasePath = '…\supplychain-old.db'`) rather than deleting yours.
+
 ## Pre-Commit Hooks
 
 ```powershell

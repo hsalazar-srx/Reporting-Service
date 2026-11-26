@@ -8,7 +8,7 @@
 | **IIS Sub-Application** | `/reporting` |
 | **Environment** | UAT (`ASPNETCORE_ENVIRONMENT=UAT`) |
 | **Reviewing Agents** | developer-dotnet · validator-iis-deploy · developer-integration · architect-system-design |
-| **Last Updated** | November 2026 (Section 7c: Supply Chain Workbench) |
+| **Last Updated** | 2026-11-25 (Section 7d: PPW planned buys, Open PO actions, Workbench database schema 2) |
 
 ---
 
@@ -25,6 +25,10 @@
 > 2. Deploy SM-Portal **SECOND** → verify `/reports` route in SM-Portal
 >
 > SM-Portal's `ReportingController` proxies to this service. If Reporting Service is not healthy first, SM-Portal returns 502/503 during its own deployment window.
+>
+> The same order holds for the **Supply Chain Workbench**. SM-Portal's PPW Planned Buys and Open PO Actions views call
+> `planned-buys` and `po-actions`, which exist only from this service's Workbench release (2026-11-25). A portal deployed
+> ahead of it shows both views as failed (the calls answer 404). See Section 7d.
 
 ---
 
@@ -260,6 +264,15 @@ $backupPath = "C:\Deployments\Reporting\ReportingService_$timestamp"
 if (Test-Path $iisPath) {
     Copy-Item -Path $iisPath -Destination $backupPath -Recurse
     Write-Host "Backup created at: $backupPath"
+}
+
+# Copy the Workbench data file too. It lives outside the IIS folder (E:\data, Section 7c), so the folder backup
+# above does not include it. A new build may upgrade it on start (Section 7d.1), and an older build then refuses
+# to open it; this copy is what a rollback restores. The pool is stopped (6.1), so the file is closed.
+$dbPath = "E:\data\supplychain.db"                    # ← WorkbenchSync:DatabasePath
+if (Test-Path $dbPath) {
+    Copy-Item -Path "$dbPath*" -Destination $backupPath   # the .db, and any -wal / -shm beside it
+    Write-Host "Workbench data file copied to: $backupPath"
 }
 
 # Copy new publish output
@@ -674,6 +687,8 @@ writes that day's figures, so it is correct from the first morning.
 | PO status, ETA and OK/NG show `?`, or the NG card is a dash | MOVEX could not be read for the live fields. | `/api/v1/health/data-sources`; check the IBM i DSN (Prerequisites #11). The lines themselves are unaffected. |
 | 403 or "No access to the Workbench" in SM-Portal | The person is in none of the Supply Chain AD groups (`pur-buyer`, `pur-manager`, `pur-admin`). | A group question for SM-Portal's side; see its `config/rbac-config.json`. |
 | 429 on a big Excel download or bulk edit | The person used up their request budget for the minute. | Workbench requests are counted **per signed-in person** (300 a minute each); SM-Portal waits and retries by itself. See TROUBLESHOOTING.md. |
+| Log: `Workbench database … is schema version 2; this build knows only up to 1` | The data file was upgraded by a newer build, and an older build is now running (a rollback, or the wrong publish output). | Deploy the current build, or restore the data file copied in 6.2 (Section 8). |
+| PPW Planned Buys or Open PO Actions fail in SM-Portal; the other Workbench views work | This service predates the Workbench release of 2026-11-25 (`planned-buys` / `po-actions` answer 404). | Section 7d. |
 
 > **No scheduled-task backstop exists for the Workbench sync yet.** Unlike the exchange rate sync (Section 7b),
 > the Workbench sync relies on its in-process timer, which only ticks while the worker process is alive. The
@@ -747,6 +762,104 @@ MSP did not run) gets no figures.
 
 ---
 
+## Section 7d: PPW planned buys, Open PO actions and Workbench schema 2 (release of 2026-11-25)
+
+This release adds two Workbench lists read live from MOVEX: **PPW planned buys** (`GET …/workbench/planned-buys`) and
+**Open PO actions** (`GET …/workbench/po-actions`). The lists and the MSP rows also accept `all=true`, which SM-Portal
+uses to load a whole list at once. Section 7c must already be in place. Design and evidence:
+[docs/supply-chain/03](../supply-chain/03-ppw-planned-buys.md), [04](../supply-chain/04-open-po-actions.md) and
+[07](../supply-chain/07-spreadsheet-lists-and-shared-columns.md).
+
+| What | Done by | Where |
+|---|---|---|
+| Workbench data file upgraded to schema 2 | The service, on its first start | 7d.1 |
+| `PlannedBuys` settings, with the long-window customers | You, in the deployed appsettings file | 7d.2 |
+| Read access to `COMCDTA100.ZPOPEXTN` | Whoever administers IBM i users | 7d.3 |
+| Check both lists answer | You, after the pool starts | 7d.4 |
+
+### 7d.1 The data file upgrades itself
+
+On the first start, the service upgrades `supplychain.db` from schema 1 to schema 2 in one transaction. Each Category
+menu entry gains the lists it is offered on (MSP, PPW, Open PO); entries already on the menu are kept, and the PPW
+and Open PO reasons are added. Nothing to run by hand. The startup log shows:
+
+```
+Workbench entry API ready (N categories on the menu)
+```
+
+N is at least 36 on an upgraded file.
+
+**One way only.** Once upgraded, a build older than this release refuses the file and logs
+`Workbench database … is schema version 2; this build knows only up to 1`; reports still work, the Workbench does
+not. Rolling back past this release therefore means restoring the data file copied in 6.2 (Section 8), and buyers'
+entries made since the deploy are lost. Prefer fixing forward.
+
+### 7d.2 Add the `PlannedBuys` section
+
+Put it in the same deployed file as `WorkbenchSync` (7c.3); a redeploy replaces that file, so keep this block with
+the other one and re-apply both.
+
+```json
+"PlannedBuys": {
+  "WindowDays": { "D": 14, "L": 7 },
+  "LongWindowDays": 730,
+  "LongWindowCustomers": [
+    { "Name": "<customer>", "CustomerNumbers": [ "<OKCUNO>" ], "ItemGroups": [ "<MMITGR>" ] }
+  ]
+}
+```
+
+- `WindowDays`: how far ahead a planned buy's release date is shown per division, as Stargile's PPW (D 14, L 7). A
+  division missing here answers 400 for planned buys.
+- `LongWindowCustomers`: the three long-lead customers, shown up to `LongWindowDays` ahead. The values are **not in
+  the repository**; the confirmed list comes from `MSP/context/DBSRV-discovery/12-ppw-long-window-checks.sql`
+  (queries 0a and 0b), as explained in [03](../supply-chain/03-ppw-planned-buys.md#long-window-customers). Left
+  empty, the list still works but shows those customers only within the division window.
+- **A malformed block stops the whole service from starting**, reports included: a window outside 1 to 3650 days,
+  `LongWindowDays` shorter than a division's window, a customer with an empty `Name`, or one with neither customer
+  numbers nor item groups. The Windows Event Log (IIS ANCM) and the startup log name the setting.
+
+Restart the app pool after changing it.
+
+### 7d.3 DB2 access for planned buys
+
+PPW reads the MPN and text from Stargile's own table `COMCDTA100.ZPOPEXTN`, outside the MOVEX libraries the service
+already reads. The IBM i user behind the service's DSN must have read on it. Check by running query 1 of
+`MSP/context/DBSRV-discovery/12-ppw-long-window-checks.sql` as that user (verified so far only for Hector's account).
+
+Without it, planned buys answer `liveAvailable: false` with no rows, and the log shows
+`[PlannedBuys] MOVEX could not be read for division D` followed by the DB2 error. Open PO actions read only MOVEX
+tables and need nothing new.
+
+### 7d.4 Check both lists
+
+```powershell
+$h = @{ "X-API-Key" = "<primary-key>"; "X-SC-User" = 'SRXGLOBAL\<your-account>'; "X-SC-Role" = "manager" }
+$base = "https://srxwebapp1/reporting/api/v1/supplychain/workbench"
+
+Invoke-RestMethod -Headers $h "$base/planned-buys?division=D&pageSize=5"
+# Expected: liveAvailable True; windowDays 14; total in the hundreds or more; rows with item, releaseDate, mpn, customers
+
+Invoke-RestMethod -Headers $h "$base/po-actions?division=D&pageSize=5"
+# Expected: liveAvailable True; total in the thousands; rows with poLine, action, actionName, supplier, supplierName
+
+Invoke-RestMethod -Headers $h "$base/categories" | Select-Object -First 3 name, views
+# Expected: each entry has views (msp, ppw, po)
+```
+
+Then, **after SM-Portal is deployed**, open Supply Chain → Workbench and switch between MSP lines, PPW planned buys
+and Open PO actions: each loads its whole list, and the Category dropdown offers each list's own reasons.
+
+| What you see | Meaning | First action |
+|---|---|---|
+| `liveAvailable: false` on planned buys only | DB2 read refused, most likely `ZPOPEXTN`. | 7d.3. |
+| `liveAvailable: false` on both | MOVEX cannot be read at all. | `/api/v1/health/data-sources`; the IBM i DSN. |
+| 400 "Division L has no PPW window configured" | `PlannedBuys:WindowDays` lacks that division. | 7d.2. |
+| Long-lead customers' buys missing beyond 14 days | `LongWindowCustomers` is empty or not in a file the pool loads. | 7d.2; check which file (7c.3). |
+| Workbench calls fail and the log has the schema-version line | An older build is running against the upgraded file. | 7d.1. |
+
+---
+
 ## Section 8: Rollback Procedure
 
 Use this procedure if smoke tests fail and the issue cannot be resolved quickly.
@@ -767,6 +880,17 @@ $backupPath = "C:\Deployments\Reporting\ReportingService_YYYYMMDD_HHmm"
     /physicalPath:"$backupPath"
 
 Write-Host "IIS physical path swapped to: $backupPath"
+```
+
+**Step 2b — Only when rolling back past the Workbench release of 2026-11-25: restore the data file**
+
+That release upgrades `supplychain.db` to schema 2, which older builds refuse (Section 7d.1). Put back the copy taken
+in 6.2. Buyers' Workbench entries made since the deploy are lost, so prefer fixing forward when you can.
+
+```powershell
+$dbPath = "E:\data\supplychain.db"                    # ← WorkbenchSync:DatabasePath
+Remove-Item "$dbPath-wal", "$dbPath-shm" -ErrorAction SilentlyContinue
+Copy-Item -Path (Join-Path $backupPath "supplychain.db") -Destination $dbPath -Force
 ```
 
 **Step 3 — Start the pool and re-run smoke tests**
@@ -793,6 +917,7 @@ Complete before marking UAT deployment as done.
 | **validator-iis-deploy** | App pool No Managed Code + idle timeout=0, only one pool assigned to `/reporting`, CONTENTROOT present, smoke tests Steps 1–5 passed | [ ] |
 | **validator-iis-deploy** | `ReportingService-ExchangeRateSync` scheduled task registered, `State=Ready`, forced run returned `LastTaskResult=0` (Section 7b) | [ ] |
 | **developer-integration** | `/api/v1/health/data-sources` shows both IBM i DB2 and SQL Server DW healthy | [ ] |
+| **developer-integration** | Workbench: `planned-buys` and `po-actions` answer `liveAvailable: true`, categories carry `views` (Section 7d.4) | [ ] |
 | **architect-system-design** | ADR-009 (secrets file) in place and verified; ADR-008 not required for UAT (confirmed) | [ ] |
 
 ---
@@ -806,6 +931,9 @@ Complete before marking UAT deployment as done.
 | Workbench data file | `E:\data\supplychain.db` (set by `WorkbenchSync:DatabasePath`; Section 7c) |
 | MSP output share (read-only) | `\\SRXAPP03\MSPOutput$`, read as `SRXAPP03\svc-msp-read` (credentials in the secrets file) |
 | Workbench first sync | `POST https://srxwebapp1/reporting/api/v1/supplychain/workbench/sync` (X-API-Key) |
+| Workbench data file copy | In each deployment backup folder (Section 6.2); restored only by Section 8 Step 2b |
+| PPW settings | `PlannedBuys` in the deployed appsettings file (Section 7d.2); long-window customers not in the repository |
+| Extra DB2 read for PPW | `COMCDTA100.ZPOPEXTN` (Section 7d.3) |
 | Backup folder root | `C:\Deployments\Reporting\` (recommended) |
 | App pool name | `ReportingAPI` |
 | Health check URL | `https://srxwebapp1/reporting/api/v1/health` |

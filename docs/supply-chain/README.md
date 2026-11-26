@@ -92,10 +92,11 @@ flowchart LR
 | What | Where |
 |---|---|
 | Domain code | `src/Reporting.Infrastructure/Domains/SupplyChain/` (`MspOutput/`, `Workbench/`, R1 fetcher) |
-| API | `src/Reporting.Api/Controllers/WorkbenchController.cs` (sync, backfill), `WorkbenchEntriesController.cs` (rows, summary, trend, categories, entry) |
-| Configuration | `appsettings.json` sections `WorkbenchSync`, `SupplyChainRules`, `WorkbenchLiveRead`, `RateLimiting:WorkbenchPermitLimit` |
-| UAT set-up | [runbooks/uat-deployment.md](../runbooks/uat-deployment.md) section 7c; troubleshooting in [runbooks/TROUBLESHOOTING.md](../runbooks/TROUBLESHOOTING.md) |
-| Decisions | [ai/evidence/decision-log.md](../../ai/evidence/decision-log.md) (2026-11-09 rename, 2026-11-19 consolidation) |
+| API | `src/Reporting.Api/Controllers/WorkbenchController.cs` (sync, backfill), `WorkbenchEntriesController.cs` (rows, summary, trend, categories, entry), `WorkbenchLiveRowsController.cs` (planned-buys, po-actions) |
+| Configuration | `appsettings.json` sections `WorkbenchSync`, `SupplyChainRules`, `WorkbenchLiveRead`, `PlannedBuys` (long-window customers only in the deployed file), `RateLimiting:WorkbenchPermitLimit` |
+| Data file | SQLite at `WorkbenchSync:DatabasePath`, schema 2 since 2026-11-25; upgraded on start, older builds refuse it ([07](07-spreadsheet-lists-and-shared-columns.md)) |
+| UAT set-up | [runbooks/uat-deployment.md](../runbooks/uat-deployment.md) sections 7c (MSP lines, sync) and 7d (PPW, Open PO, schema 2); troubleshooting in [runbooks/TROUBLESHOOTING.md](../runbooks/TROUBLESHOOTING.md) |
+| Decisions | [ai/evidence/decision-log.md](../../ai/evidence/decision-log.md) (2026-11-09 rename, 2026-11-19 consolidation, 2026-11-25 spreadsheet lists and per-list menu) |
 | Portal | SM-Portal `src/Controllers/SupplyChainController.cs`, `src/Services/SupplyChainAccess.cs`, `frontend/src/components/supply-chain/` |
 | Verification queries (local, not in a repo) | `C:\Projects\MSP\context\DBSRV-discovery\07`, `12`, `13`, `14` `*.sql` |
 | Knowledge vault | design notes `reviews/2026-11-03-supply-chain-buyer-view-design-note.md`, `reviews/2026-11-19-supply-chain-workbench-adds-ppw-planned-buys-and-open-po-actions-design-note.md`; project `projects/purchasing-process-improvements.md` |

@@ -36,6 +36,11 @@ For local development, use `dotnet run` — see [docs/SETUP.md](SETUP.md).
 
 SM-Portal's `ReportingController` proxies all report requests to this service. If Reporting Service is not healthy when SM-Portal starts, SM-Portal returns 502/503 during its deployment window.
 
+The Supply Chain Workbench follows the same order. Since 2026-11-25 SM-Portal's PPW Planned Buys and Open PO Actions
+views need this service's `planned-buys` and `po-actions` endpoints; a portal deployed ahead of it shows both views as
+failed. That release also needs settings, DB2 access and a copy of the Workbench data file before deploying:
+[uat-deployment.md Section 7d](runbooks/uat-deployment.md#section-7d-ppw-planned-buys-open-po-actions-and-workbench-schema-2-release-of-2026-11-25).
+
 ---
 
 ## Runbooks
@@ -195,6 +200,12 @@ Setup: run `scripts\Setup-ServerSecrets.ps1` as Administrator on SRXWEBAPP1.
 & "$env:windir\system32\inetsrv\appcmd.exe" start apppool /apppool.name:"ReportingAPI"
 curl -s https://srxwebapp1/reporting/api/v1/health
 ```
+
+**The Workbench data file is not in the publish folder** (`WorkbenchSync:DatabasePath`, e.g. `E:\data\supplychain.db`),
+so swapping the folder does not roll it back. A build may upgrade the file's schema on start, and older builds then
+refuse it (`… is schema version 2; this build knows only up to 1`). Copy the file before each deploy, and restore it
+when rolling back past such a release; see
+[uat-deployment.md](runbooks/uat-deployment.md) Sections 6.2 and 8 (Step 2b).
 
 ---
 
