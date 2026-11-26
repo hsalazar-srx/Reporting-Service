@@ -107,6 +107,8 @@ column, and offer a **Due within 14 days** quick filter that gives the plain Sta
 
 - Check that **the service's DB2 account** can read `COMCDTA100.ZPOPEXTN` (query 1 of the 12 file, run as that user).
   Hector's account can (2026-11-18).
+- Put the `PlannedBuys` block, with the long-window customers, in the deployed appsettings file.
+- Step by step, with checks and rollback: [uat-deployment.md Section 7d](../runbooks/uat-deployment.md#section-7d-ppw-planned-buys-open-po-actions-and-workbench-schema-2-release-of-2026-11-25).
 
 ## Build outline (tests first)
 

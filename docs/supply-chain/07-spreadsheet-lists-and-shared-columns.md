@@ -55,8 +55,9 @@ the server.
 - The old server-side filters (`buyer`, `category`, `search`, `sort`, paging, `withinWindowOnly`, `actions`) still
   work; the portal no longer uses them.
 - Cost: the first open of MSP lines for a manager on L carries the largest answer (some MB before compression).
-  IIS dynamic compression is in the SM-Portal runbook's web.config; whether the module is installed on SRXWEBAPP1 is
-  not verified.
+  SM-Portal compresses these answers itself (below), so this does not depend on IIS dynamic compression being
+  installed on SRXWEBAPP1. The hop from Reporting-Service to SM-Portal is on the same server and stays uncompressed.
+  Confirmed on UAT 2026-11-26: the lists arrive with `Content-Encoding: gzip` (browsers offer Brotli on HTTPS only).
 
 ### Measured on real data, 2026-11-25 (local services, division D, manager)
 

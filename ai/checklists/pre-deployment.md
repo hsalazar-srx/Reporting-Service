@@ -48,6 +48,8 @@ UAT is a subset of Production — all UAT gates also apply to Production.
 [ ] appsettings.UAT.json present in publish output
     (activates: Swagger=true, rate=120/min, debug logging, SkipWeekends=false)
 [ ] config/report-catalog.json present in publish output
+[ ] Supply Chain Workbench: WorkbenchSync and PlannedBuys blocks re-applied to the deployed appsettings file
+    (a redeploy replaces it; long-window customers are not in the repository — uat-deployment.md 7c.3, 7d.2)
 ```
 
 ### 1.4 Infrastructure Gates
@@ -71,6 +73,9 @@ UAT is a subset of Production — all UAT gates also apply to Production.
 [ ] secrets.json does not contain placeholder values
     (strings matching "your-", "placeholder", "changeme", "TODO")
 [ ] IBM i ODBC DSN MOVEX_PROD configured for ReportingAPI app pool identity
+[ ] The DSN's IBM i user can read COMCDTA100.ZPOPEXTN (PPW planned buys — uat-deployment.md 7d.3)
+[ ] Workbench data file copied into the deployment backup folder, with the pool stopped
+    (it lives outside the IIS folder; releases may upgrade its schema — uat-deployment.md 6.2, 7d.1)
 [ ] HTTPS binding on Default Web Site (WR-5)
 ```
 
@@ -88,6 +93,8 @@ UAT is a subset of Production — all UAT gates also apply to Production.
 [ ] GET /api/v1/reports?domain=CostManagement → 3 report definitions in JSON array
 [ ] Rate limit fires at ~120 req/min — NOT ~60
     (If 429 fires at ~61: Production appsettings active — ASPNETCORE_ENVIRONMENT is wrong)
+[ ] Workbench: GET …/workbench/planned-buys and …/po-actions (division=D) → liveAvailable true;
+    GET …/workbench/categories → entries carry views (uat-deployment.md 7d.4)
 [ ] SM-Portal team notified — Reporting Service is healthy, proceed with SM-Portal deployment
 ```
 
@@ -179,6 +186,7 @@ These gates are NOT required for UAT. All must be obtained and documented in
 2. Verify: GET /api/v1/health → {"status":"Healthy"}
 3. Deploy SM-Portal
 4. Verify: /reports route in SM-Portal loads report data
+5. Verify: Supply Chain → Workbench loads MSP lines, PPW planned buys and Open PO actions
 ```
 
 ### 2.6 Agent Sign-Off (Production)

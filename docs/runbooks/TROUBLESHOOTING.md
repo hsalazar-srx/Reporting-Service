@@ -87,6 +87,20 @@ requires an API key in Production — this is by design.
 - `STORE_BUSY` (with `Retry-After`): another save held the SQLite lock. Transient; SM-Portal's bulk edit waits and retries that line once.
 **Fix:** For `WORKBENCH_NOT_CONFIGURED`, set it up as in [uat-deployment.md Section 7c](uat-deployment.md#section-7c-supply-chain-workbench-data-file-msp-share-first-sync), then restart the app pool.
 
+### Workbench Database "Is Schema Version 2; This Build Knows Only Up To 1"
+
+**Symptom:** The startup log has `Workbench database could not be prepared; entry endpoints will fail until it can`, followed by `System.InvalidOperationException: Workbench database <path> is schema version 2; this build knows only up to 1`. Reports work; the Workbench does not.
+**Cause:** The data file was upgraded by a newer build (the Workbench release of 2026-11-25 moved it to schema 2), and an older build is now running against it: a rollback, the wrong publish output, or, locally, an older branch.
+**Fix:** Run the current build. On the server, if the rollback must stand, restore the data file copied before the deploy ([uat-deployment.md](uat-deployment.md) Section 8, Step 2b). Locally, run a branch with the release, or point `WorkbenchSync:DatabasePath` at a separate copy for the older branch ([SETUP.md](../SETUP.md)). Never edit `SchemaInfo` by hand: the older build would then read a file it does not understand.
+
+### PPW Planned Buys or Open PO Actions Fail While MSP Lines Load
+
+**Symptom:** In SM-Portal the PPW Planned Buys and Open PO Actions views fail to load; MSP lines and the Dashboard work.
+**Check, in order:**
+1. `GET /api/v1/supplychain/workbench/planned-buys?division=D&pageSize=1` with the identity headers ([uat-deployment.md 7d.4](uat-deployment.md#7d4-check-both-lists)). **404**: this service predates the Workbench release of 2026-11-25; deploy it (it must go before SM-Portal).
+2. **200 with `liveAvailable: false`** and the log `[PlannedBuys] MOVEX could not be read` (or `[PoActions] …`): DB2 refused the read. For planned buys only, the usual cause is no read on `COMCDTA100.ZPOPEXTN` ([7d.3](uat-deployment.md#7d3-db2-access-for-planned-buys)); for both, MOVEX itself (`/api/v1/health/data-sources`).
+3. **400** "Division … has no PPW window configured": `PlannedBuys:WindowDays` lacks the division ([7d.2](uat-deployment.md#7d2-add-the-plannedbuys-section)).
+
 ### Supply Chain Workbench Is Empty, Stale, or the Trend Has Gaps
 
 **Symptom:** The Workbench loads but lists no lines; or yesterday's lines are still showing; or the Dashboard trend has missing days.
