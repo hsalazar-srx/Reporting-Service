@@ -114,3 +114,13 @@ as trusted headers (`X-SC-User`, `X-SC-Role`). Reporting-Service decides what ea
 | Manager | `pur-manager`, `pur-admin` | every line | Category, Details on every line, including generic codes |
 
 The Reports tab follows the report roles (`rpt-supplychain`, `rpt-supplychain-mgmt`), not the Workbench role.
+
+**Test users (UAT only, temporary, from 2026-11-30).** Testers who can't use Windows sign-in, such as Melbourne (a
+domain SRXGLOBAL doesn't trust), can sign in to SM-Portal with a test account. Each test account is given its roles in
+SM-Portal's server secrets file, in place of AD groups. This also covers the planner role before `pur-planner` exists.
+
+- **What Reporting-Service receives:** the same headers as for a Windows user, with `X-SC-User` set to `UAT\<name>`.
+  Nothing changes here.
+- **How a buyer's lines are found:** `BuyerCodesFor` strips the domain, so the name must be the tester's MOVEX buyer
+  code. If it isn't, add a `BuyerAccount` row.
+- **Where it is set up:** SM-Portal decision 006 and its runbook section "Test Users in UAT".
