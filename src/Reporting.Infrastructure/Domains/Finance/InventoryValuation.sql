@@ -210,6 +210,8 @@ FROM (
             -- Was: approved only, minus FCAAVP receipts after the date at facility level, which
             -- left out inspection stock, never added issues back and repeated a receipt in every
             -- warehouse of the facility. Checked against CAS531 D01 at 30/11/26: 15,830,355.36.
+            -- MTWHLO IN (...) keeps the MITTRA read to the selected warehouses: without it the DB2
+            -- query governor estimates a scan of all company MITTRA history and refuses (SQL0666).
             SELECT
                 IB.MBCONO AS MBCONO,
                 IB.MBFACI AS MBFACI,
@@ -221,6 +223,7 @@ FROM (
                 SELECT MTCONO, MTWHLO, MTITNO, SUM(MTTRQT) AS MOVED_AFTER
                 FROM {{SCHEMA}}.MITTRA
                 WHERE MTCONO = {{CONO}}
+                  AND MTWHLO IN ({{WAREHOUSES}})
                   AND MTTRDT > {{VALUATION_DATE}}
                 GROUP BY MTCONO, MTWHLO, MTITNO
             ) MV
@@ -398,6 +401,8 @@ FROM (
     -- Was: approved only, minus FCAAVP receipts after the date at facility level, which
     -- left out inspection stock, never added issues back and repeated a receipt in every
     -- warehouse of the facility. Checked against CAS531 D01 at 30/11/26: 15,830,355.36.
+    -- MTWHLO IN (...) keeps the MITTRA read to the selected warehouses: without it the DB2
+    -- query governor estimates a scan of all company MITTRA history and refuses (SQL0666).
     SELECT
         IB.MBCONO AS MBCONO,
         IB.MBFACI AS MBFACI,
@@ -409,6 +414,7 @@ FROM (
         SELECT MTCONO, MTWHLO, MTITNO, SUM(MTTRQT) AS MOVED_AFTER
         FROM {{SCHEMA}}.MITTRA
         WHERE MTCONO = {{CONO}}
+          AND MTWHLO IN ({{WAREHOUSES}})
           AND MTTRDT > {{VALUATION_DATE}}
         GROUP BY MTCONO, MTWHLO, MTITNO
     ) MV
