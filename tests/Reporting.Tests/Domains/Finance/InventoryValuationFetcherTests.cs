@@ -169,7 +169,7 @@ public sealed class InventoryValuationFetcherTests
 
         query.ValuationDate.Should().Be(new DateTime(2026, 9, 30));
         query.Sql.Should().Contain("A7TRDT <= 20260930");
-        query.Sql.Should().Contain("A7TRDT > 20260930");
+        query.Sql.Should().Contain("MTTRDT > 20260930");
         query.Sql.Should().Contain("CUCUTD <= 20260930");
         query.Sql.Should().NotContain("A7TRDT <= 99999999");
     }
@@ -179,9 +179,11 @@ public sealed class InventoryValuationFetcherTests
     {
         var sql = Build(("valuationDate", "2026-09-30")).Sql;
 
-        Regex.Matches(sql, @"IB\.MBSTQT - COALESCE\(SUM\(AV3\.A7TRQT\), 0\)").Count.Should().Be(2);
-        sql.Should().Contain("FROM (").And.Contain("FCAAVP AV3");
-        Regex.Matches(sql, @"SELECT SUM\(AV3\.A7TRQT\)").Count.Should().Be(0);
+        // Approved + inspection + rejected, as Movex CAS530 counts it, less every MITTRA
+        // movement in that warehouse after the valuation date (one derived table per part).
+        Regex.Matches(sql, @"IB\.MBSTQT \+ IB\.MBQUQT \+ IB\.MBRJQT - COALESCE\(MV\.MOVED_AFTER, 0\)").Count.Should().Be(2);
+        Regex.Matches(sql, @"MV\.MTWHLO = IB\.MBWHLO").Count.Should().Be(2);
+        sql.Should().NotContain("FCAAVP AV3");
         Regex.Matches(sql, @"IB\.MBSTAT\s*=\s*'20'").Count.Should().Be(2);
     }
 

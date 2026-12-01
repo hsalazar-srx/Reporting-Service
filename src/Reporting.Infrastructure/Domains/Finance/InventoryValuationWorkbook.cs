@@ -205,8 +205,9 @@ public static class InventoryValuationWorkbook
             ("Warehouses", string.Join(", ", run.Warehouses)),
             ("Item number filter", run.ItemNumber ?? "All items"),
             ("Item group filter", run.ItemGroup ?? "All item groups"),
-            ("Stock included", "Stock status 20 with quantity on hand > 0, reconstructed at the valuation date " +
-                               "by reversing FCAAVP receipts after that date"),
+            ("Stock included", "Stock status 20 with quantity on hand > 0: approved + inspection + rejected stock " +
+                               "(MITBAL MBSTQT + MBQUQT + MBRJQT, as Movex CAS530 counts it), taken back to the " +
+                               "valuation date by reversing every stock transaction (MITTRA) in that warehouse after that date"),
             ("Revaluation rate", $"Latest available spot rate on or before the valuation date (type {run.SpotRateType})"),
             ("Acquisition rate", "Spot rate on or before each layer's WAC recalculation date (A7RGDT)"),
             ("Exchange rates", $"Spot rate type {run.SpotRateType}, CCURRA division {run.RateDivision}. " +

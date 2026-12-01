@@ -204,29 +204,33 @@ FROM (
             AV.A7RGTM                           AS ENTRY_TIME,
             AV.A7TMSX                           AS TIME_SUFFIX
         FROM (
+            -- [CHANGED 2026-12-01] Stock on hand at the valuation date, as Movex CAS530 counts it:
+            -- approved + inspection + rejected (MBSTQT + MBQUQT + MBRJQT), minus every MITTRA
+            -- movement (signed: receipts +, issues -) in that warehouse after the date.
+            -- Was: approved only, minus FCAAVP receipts after the date at facility level, which
+            -- left out inspection stock, never added issues back and repeated a receipt in every
+            -- warehouse of the facility. Checked against CAS531 D01 at 30/11/26: 15,830,355.36.
             SELECT
                 IB.MBCONO AS MBCONO,
                 IB.MBFACI AS MBFACI,
                 IB.MBWHLO AS MBWHLO,
                 IB.MBITNO AS MBITNO,
-                IB.MBSTQT - COALESCE(SUM(AV3.A7TRQT), 0) AS SOH_QUANTITY
+                IB.MBSTQT + IB.MBQUQT + IB.MBRJQT - COALESCE(MV.MOVED_AFTER, 0) AS SOH_QUANTITY
             FROM {{SCHEMA}}.MITBAL IB
-            LEFT JOIN {{SCHEMA}}.FCAAVP AV3
-                   ON AV3.A7CONO = IB.MBCONO
-                  AND AV3.A7FACI = IB.MBFACI
-                  AND AV3.A7ITNO = IB.MBITNO
-                  AND AV3.A7TRQT > 0
-                  AND AV3.A7TRDT > {{VALUATION_DATE}}
+            LEFT JOIN (
+                SELECT MTCONO, MTWHLO, MTITNO, SUM(MTTRQT) AS MOVED_AFTER
+                FROM {{SCHEMA}}.MITTRA
+                WHERE MTCONO = {{CONO}}
+                  AND MTTRDT > {{VALUATION_DATE}}
+                GROUP BY MTCONO, MTWHLO, MTITNO
+            ) MV
+                   ON MV.MTCONO = IB.MBCONO
+                  AND MV.MTWHLO = IB.MBWHLO
+                  AND MV.MTITNO = IB.MBITNO
             WHERE IB.MBCONO = {{CONO}}
               AND IB.MBFACI = 'D'
               AND IB.MBWHLO IN ({{WAREHOUSES}})
               AND IB.MBSTAT = '20'
-            GROUP BY
-                IB.MBCONO,
-                IB.MBFACI,
-                IB.MBWHLO,
-                IB.MBITNO,
-                IB.MBSTQT
         ) IB
         LEFT JOIN {{SCHEMA}}.MITMAS ITM
                ON ITM.MMCONO = IB.MBCONO
@@ -259,7 +263,7 @@ FROM (
                AND AV.A7FACI = IB.MBFACI
                AND AV.A7ITNO = IB.MBITNO
                AND AV.A7TRQT > 0
-                       AND AV.A7TRDT <= {{VALUATION_DATE}}
+               AND AV.A7TRDT <= {{VALUATION_DATE}}
         LEFT JOIN {{SCHEMA}}.CIDMAS SM
                ON SM.IDCONO = IB.MBCONO
               AND SM.IDSUNO  = AV.A7SUNO
@@ -388,29 +392,33 @@ SELECT
     'No history - purchase price'           AS VALUE_SOURCE
 
 FROM (
+    -- [CHANGED 2026-12-01] Stock on hand at the valuation date, as Movex CAS530 counts it:
+    -- approved + inspection + rejected (MBSTQT + MBQUQT + MBRJQT), minus every MITTRA
+    -- movement (signed: receipts +, issues -) in that warehouse after the date.
+    -- Was: approved only, minus FCAAVP receipts after the date at facility level, which
+    -- left out inspection stock, never added issues back and repeated a receipt in every
+    -- warehouse of the facility. Checked against CAS531 D01 at 30/11/26: 15,830,355.36.
     SELECT
         IB.MBCONO AS MBCONO,
         IB.MBFACI AS MBFACI,
         IB.MBWHLO AS MBWHLO,
         IB.MBITNO AS MBITNO,
-        IB.MBSTQT - COALESCE(SUM(AV3.A7TRQT), 0) AS SOH_QUANTITY
+        IB.MBSTQT + IB.MBQUQT + IB.MBRJQT - COALESCE(MV.MOVED_AFTER, 0) AS SOH_QUANTITY
     FROM {{SCHEMA}}.MITBAL IB
-    LEFT JOIN {{SCHEMA}}.FCAAVP AV3
-           ON AV3.A7CONO = IB.MBCONO
-          AND AV3.A7FACI = IB.MBFACI
-          AND AV3.A7ITNO = IB.MBITNO
-          AND AV3.A7TRQT > 0
-          AND AV3.A7TRDT > {{VALUATION_DATE}}
+    LEFT JOIN (
+        SELECT MTCONO, MTWHLO, MTITNO, SUM(MTTRQT) AS MOVED_AFTER
+        FROM {{SCHEMA}}.MITTRA
+        WHERE MTCONO = {{CONO}}
+          AND MTTRDT > {{VALUATION_DATE}}
+        GROUP BY MTCONO, MTWHLO, MTITNO
+    ) MV
+           ON MV.MTCONO = IB.MBCONO
+          AND MV.MTWHLO = IB.MBWHLO
+          AND MV.MTITNO = IB.MBITNO
     WHERE IB.MBCONO = {{CONO}}
       AND IB.MBFACI = 'D'
       AND IB.MBWHLO IN ({{WAREHOUSES}})
       AND IB.MBSTAT = '20'
-    GROUP BY
-        IB.MBCONO,
-        IB.MBFACI,
-        IB.MBWHLO,
-        IB.MBITNO,
-        IB.MBSTQT
 ) IB
 
 LEFT JOIN {{SCHEMA}}.MITMAS ITM
