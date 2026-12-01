@@ -85,10 +85,7 @@ public sealed class InventoryValuationFetcherTests
 
         query.Company.Should().Be("100");
         query.Warehouses.Should().Equal("D01", "D27", "050", "MRB");
-        // Each union half binds the warehouses twice: the MITTRA movements, then MITBAL.
-        query.Parameters.Should().Equal(
-            "D01", "D27", "050", "MRB", "D01", "D27", "050", "MRB",
-            "D01", "D27", "050", "MRB", "D01", "D27", "050", "MRB");
+        query.Parameters.Should().Equal("D01", "D27", "050", "MRB", "D01", "D27", "050", "MRB");
         Placeholders(query.Sql).Should().Be(query.Parameters.Count);
     }
 
@@ -148,8 +145,8 @@ public sealed class InventoryValuationFetcherTests
             ("itemGroup", "1185"));
 
         query.Parameters.Should().Equal(
-            "D01", "050", "D01", "050", "DC100018", "1185",
-            "D01", "050", "D01", "050", "DC100018", "1185");
+            "D01", "050", "DC100018", "1185",
+            "D01", "050", "DC100018", "1185");
         Placeholders(query.Sql).Should().Be(query.Parameters.Count);
         query.Sql.Should().Contain("IB.MBITNO = ?").And.Contain("ITM.MMITGR = ?");
     }
@@ -183,11 +180,10 @@ public sealed class InventoryValuationFetcherTests
         var sql = Build(("valuationDate", "2026-09-30")).Sql;
 
         // Approved + inspection + rejected, as Movex CAS530 counts it, less every MITTRA
-        // movement in that warehouse after the valuation date (one derived table per part).
-        Regex.Matches(sql, @"IB\.MBSTQT \+ IB\.MBQUQT \+ IB\.MBRJQT - COALESCE\(MV\.MOVED_AFTER, 0\)").Count.Should().Be(2);
-        Regex.Matches(sql, @"MV\.MTWHLO = IB\.MBWHLO").Count.Should().Be(2);
-        // MITTRA is read for the selected warehouses only, or DB2 refuses it (SQL0666).
-        Regex.Matches(sql, @"MTWHLO IN \(\?").Count.Should().Be(2);
+        // movement for that item and warehouse after the valuation date. A correlated lookup on
+        // MITTRA's key: as a GROUP BY derived table DB2 refused the query (SQL0666).
+        Regex.Matches(sql, @"IB\.MBSTQT \+ IB\.MBQUQT \+ IB\.MBRJQT - COALESCE\(\(").Count.Should().Be(2);
+        Regex.Matches(sql, @"MT\.MTWHLO = IB\.MBWHLO\s+AND MT\.MTITNO = IB\.MBITNO\s+AND MT\.MTTRDT > 20260930").Count.Should().Be(2);
         sql.Should().NotContain("FCAAVP AV3");
         Regex.Matches(sql, @"IB\.MBSTAT\s*=\s*'20'").Count.Should().Be(2);
     }

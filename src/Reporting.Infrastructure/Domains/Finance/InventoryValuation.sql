@@ -210,26 +210,23 @@ FROM (
             -- Was: approved only, minus FCAAVP receipts after the date at facility level, which
             -- left out inspection stock, never added issues back and repeated a receipt in every
             -- warehouse of the facility. Checked against CAS531 D01 at 30/11/26: 15,830,355.36.
-            -- MTWHLO IN (...) keeps the MITTRA read to the selected warehouses: without it the DB2
-            -- query governor estimates a scan of all company MITTRA history and refuses (SQL0666).
+            -- The movements are a correlated lookup on MITTRA's own key (company, warehouse, item,
+            -- date). As a GROUP BY derived table the DB2 query governor estimated the whole query
+            -- above 300 s and refused it (SQL0666), although it runs in about 45 s.
             SELECT
                 IB.MBCONO AS MBCONO,
                 IB.MBFACI AS MBFACI,
                 IB.MBWHLO AS MBWHLO,
                 IB.MBITNO AS MBITNO,
-                IB.MBSTQT + IB.MBQUQT + IB.MBRJQT - COALESCE(MV.MOVED_AFTER, 0) AS SOH_QUANTITY
+                IB.MBSTQT + IB.MBQUQT + IB.MBRJQT - COALESCE((
+                    SELECT SUM(MT.MTTRQT)
+                    FROM {{SCHEMA}}.MITTRA MT
+                    WHERE MT.MTCONO = IB.MBCONO
+                      AND MT.MTWHLO = IB.MBWHLO
+                      AND MT.MTITNO = IB.MBITNO
+                      AND MT.MTTRDT > {{VALUATION_DATE}}
+                ), 0) AS SOH_QUANTITY
             FROM {{SCHEMA}}.MITBAL IB
-            LEFT JOIN (
-                SELECT MTCONO, MTWHLO, MTITNO, SUM(MTTRQT) AS MOVED_AFTER
-                FROM {{SCHEMA}}.MITTRA
-                WHERE MTCONO = {{CONO}}
-                  AND MTWHLO IN ({{WAREHOUSES}})
-                  AND MTTRDT > {{VALUATION_DATE}}
-                GROUP BY MTCONO, MTWHLO, MTITNO
-            ) MV
-                   ON MV.MTCONO = IB.MBCONO
-                  AND MV.MTWHLO = IB.MBWHLO
-                  AND MV.MTITNO = IB.MBITNO
             WHERE IB.MBCONO = {{CONO}}
               AND IB.MBFACI = 'D'
               AND IB.MBWHLO IN ({{WAREHOUSES}})
@@ -401,26 +398,23 @@ FROM (
     -- Was: approved only, minus FCAAVP receipts after the date at facility level, which
     -- left out inspection stock, never added issues back and repeated a receipt in every
     -- warehouse of the facility. Checked against CAS531 D01 at 30/11/26: 15,830,355.36.
-    -- MTWHLO IN (...) keeps the MITTRA read to the selected warehouses: without it the DB2
-    -- query governor estimates a scan of all company MITTRA history and refuses (SQL0666).
+    -- The movements are a correlated lookup on MITTRA's own key (company, warehouse, item,
+    -- date). As a GROUP BY derived table the DB2 query governor estimated the whole query
+    -- above 300 s and refused it (SQL0666), although it runs in about 45 s.
     SELECT
         IB.MBCONO AS MBCONO,
         IB.MBFACI AS MBFACI,
         IB.MBWHLO AS MBWHLO,
         IB.MBITNO AS MBITNO,
-        IB.MBSTQT + IB.MBQUQT + IB.MBRJQT - COALESCE(MV.MOVED_AFTER, 0) AS SOH_QUANTITY
+        IB.MBSTQT + IB.MBQUQT + IB.MBRJQT - COALESCE((
+            SELECT SUM(MT.MTTRQT)
+            FROM {{SCHEMA}}.MITTRA MT
+            WHERE MT.MTCONO = IB.MBCONO
+              AND MT.MTWHLO = IB.MBWHLO
+              AND MT.MTITNO = IB.MBITNO
+              AND MT.MTTRDT > {{VALUATION_DATE}}
+        ), 0) AS SOH_QUANTITY
     FROM {{SCHEMA}}.MITBAL IB
-    LEFT JOIN (
-        SELECT MTCONO, MTWHLO, MTITNO, SUM(MTTRQT) AS MOVED_AFTER
-        FROM {{SCHEMA}}.MITTRA
-        WHERE MTCONO = {{CONO}}
-          AND MTWHLO IN ({{WAREHOUSES}})
-          AND MTTRDT > {{VALUATION_DATE}}
-        GROUP BY MTCONO, MTWHLO, MTITNO
-    ) MV
-           ON MV.MTCONO = IB.MBCONO
-          AND MV.MTWHLO = IB.MBWHLO
-          AND MV.MTITNO = IB.MBITNO
     WHERE IB.MBCONO = {{CONO}}
       AND IB.MBFACI = 'D'
       AND IB.MBWHLO IN ({{WAREHOUSES}})
