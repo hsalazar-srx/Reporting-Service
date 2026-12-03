@@ -22,6 +22,12 @@ public sealed record SyncRunResult(
     public const string Failed = "Failed";
 }
 
+/// <summary>
+/// The MSP file a division's lines come from: the last one applied. WrittenAt is the file's write time on the share,
+/// in the server's local time (Melbourne), as the sync records it.
+/// </summary>
+public sealed record MspFileApplied(string FileName, DateTime WrittenAt);
+
 /// <summary>One buyer's figure for one bucket of a day. Cards are Kind "Card" with the card's name as the bucket.</summary>
 public sealed record DailyCountRow(string Buyer, string Kind, string Bucket, int Count)
 {
@@ -580,6 +586,20 @@ public sealed class WorkbenchStore(string databasePath, int busyTimeoutSeconds =
             "SELECT RowsRead FROM SyncRun WHERE Division = @division AND Result = 'Applied' ORDER BY Id DESC LIMIT 1;",
             new { division });
     }
+
+    /// <summary>The division's last applied MSP file, or null if it has never synced. Skipped and failed runs don't count.</summary>
+    public MspFileApplied? LastAppliedFile(string division)
+    {
+        using var connection = Open();
+        var row = connection.QuerySingleOrDefault<AppliedFileRow>(
+            "SELECT FileName, FileWrittenAt FROM SyncRun WHERE Division = @division AND Result = 'Applied' ORDER BY Id DESC LIMIT 1;",
+            new { division });
+        return row is null
+            ? null
+            : new MspFileApplied(row.FileName, DateTime.ParseExact(row.FileWrittenAt, "yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture));
+    }
+
+    private sealed record AppliedFileRow(string FileName, string FileWrittenAt);
 
     /// <summary>Records a sync that didn't change any line (skipped or failed).</summary>
     public void RecordRun(SyncRunResult result, DateTime fileWrittenAt, DateOnly runDate, DateTime startedUtc, DateTime finishedUtc)

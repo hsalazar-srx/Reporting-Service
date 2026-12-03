@@ -87,7 +87,7 @@ public sealed class WorkbenchEntriesController(
 
         var (page, pageSize) = ListPaging.Reported(query.All, query.EffectivePage, query.EffectivePageSize, result.Total);
         return Ok(new RowsResponse(result.Rows.Select(ToDto).ToList(), result.Total, page, pageSize,
-            result.LiveAvailable, HttpContext.TraceIdentifier));
+            result.LiveAvailable, HttpContext.TraceIdentifier, MspFileOf(request.Division.Trim())));
     }
 
     /// <summary>
@@ -209,8 +209,12 @@ public sealed class WorkbenchEntriesController(
             result.Cards.ToDictionary(c => ToCamel(c.Key.ToString()), c => c.Value),
             result.Backlog.Select(b => new BuyerBacklogDto(
                 b.Buyer, b.OpenLines, b.NoPo, b.OverdueToOrder, b.Ng, b.AwaitingConfirmation, b.NotUpdated)).ToList(),
-            result.LiveAvailable, HttpContext.TraceIdentifier));
+            result.LiveAvailable, HttpContext.TraceIdentifier, MspFileOf(request.Division.Trim())));
     }
+
+    /// <summary>The MSP file the division's lines come from, so the page can say how old the daily columns are.</summary>
+    private MspFileDto? MspFileOf(string division) =>
+        store!.LastAppliedFile(division) is { } file ? new MspFileDto(file.FileName, file.WrittenAt) : null;
 
     /// <summary>
     /// The Dashboard trend: the daily figures recorded at each sync over the last N weeks, for what the caller may see.

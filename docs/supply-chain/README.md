@@ -8,7 +8,7 @@ This folder documents every feature of the module, built and planned. One docume
 
 | # | Feature | Status | Document |
 |---|---|---|---|
-| 1 | Workbench: MSP lines, cards, OK/NG, edits | Built, in `master` (UAT set-up: runbook 7c) | [01-workbench-msp-lines.md](01-workbench-msp-lines.md) |
+| 1 | Workbench: MSP lines, cards, OK/NG, edits | Built, in `master` (UAT set-up: runbook 7c). MSP file freshness and daily marks built 2026-12-03 (branch); live corrections (PO raised today, cancelled PO) planned | [01-workbench-msp-lines.md](01-workbench-msp-lines.md) |
 | 2 | Dashboard: backlog per buyer, trend, trend backfill, MSP range marker | Built, in `master` | [02-dashboard.md](02-dashboard.md) |
 | 3 | PPW planned buys | Verified against MOVEX 2026-11-18; built 2026-11-24/25 (branches) | [03-ppw-planned-buys.md](03-ppw-planned-buys.md) |
 | 4 | Open PO actions (the weekly supplier action report) | Port verified line for line 2026-11-19; built 2026-11-24/25 (branches) | [04-open-po-actions.md](04-open-po-actions.md) |
@@ -96,7 +96,7 @@ flowchart LR
 | Configuration | `appsettings.json` sections `WorkbenchSync`, `SupplyChainRules`, `WorkbenchLiveRead`, `PlannedBuys` (long-window customers only in the deployed file), `RateLimiting:WorkbenchPermitLimit` |
 | Data file | SQLite at `WorkbenchSync:DatabasePath`, schema 2 since 2026-11-25; upgraded on start, older builds refuse it ([07](07-spreadsheet-lists-and-shared-columns.md)) |
 | UAT set-up | [runbooks/uat-deployment.md](../runbooks/uat-deployment.md) sections 7c (MSP lines, sync) and 7d (PPW, Open PO, schema 2); troubleshooting in [runbooks/TROUBLESHOOTING.md](../runbooks/TROUBLESHOOTING.md) |
-| Decisions | [ai/evidence/decision-log.md](../../ai/evidence/decision-log.md) (2026-11-09 rename, 2026-11-19 consolidation, 2026-11-25 spreadsheet lists and per-list menu) |
+| Decisions | [ai/evidence/decision-log.md](../../ai/evidence/decision-log.md) (2026-11-09 rename, 2026-11-19 consolidation, 2026-11-25 spreadsheet lists and per-list menu, 2026-12-03 MSP file freshness) |
 | Portal | SM-Portal `src/Controllers/SupplyChainController.cs`, `src/Services/SupplyChainAccess.cs`, `frontend/src/components/supply-chain/` |
 | Verification queries (local, not in a repo) | `C:\Projects\MSP\context\DBSRV-discovery\07`, `12`, `13`, `14` `*.sql` |
 | Knowledge vault | design notes `reviews/2026-11-03-supply-chain-buyer-view-design-note.md`, `reviews/2026-11-19-supply-chain-workbench-adds-ppw-planned-buys-and-open-po-actions-design-note.md`; project `projects/purchasing-process-improvements.md` |

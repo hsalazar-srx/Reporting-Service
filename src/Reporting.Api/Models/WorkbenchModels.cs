@@ -131,11 +131,20 @@ public sealed record WorkbenchRowDto(
     MspRowPoActionDto? PoAction = null);
 
 /// <summary>
+/// The MSP file the lines come from (the division's last applied sync). WrittenAt is the file's write time in the
+/// server's local time (Melbourne), with no offset: the columns MSP calculates (Buy Status, PO line, quantities,
+/// planned date) are as of that moment, while PO status, ETA, OK/NG and PO action are read live.
+/// </summary>
+public sealed record MspFileDto(string FileName, DateTime WrittenAt);
+
+/// <summary>
 /// A page of rows. Total counts the rows matching across all pages (after the OK/NG filter, if one was given).
 /// LiveAvailable is false when MOVEX could not be read; with an OK/NG filter there are then no rows.
+/// MspFile is null when the division has never synced.
 /// </summary>
 public sealed record RowsResponse(
-    IReadOnlyList<WorkbenchRowDto> Rows, int Total, int Page, int PageSize, bool LiveAvailable, string CorrelationId);
+    IReadOnlyList<WorkbenchRowDto> Rows, int Total, int Page, int PageSize, bool LiveAvailable, string CorrelationId,
+    MspFileDto? MspFile = null);
 
 /// <summary>Query string of GET api/v1/supplychain/workbench/summary.</summary>
 public sealed class SummaryRequest
@@ -165,7 +174,8 @@ public sealed record SummaryResponse(
     IReadOnlyDictionary<string, int?> Cards,
     IReadOnlyList<BuyerBacklogDto> Backlog,
     bool LiveAvailable,
-    string CorrelationId);
+    string CorrelationId,
+    MspFileDto? MspFile = null);
 
 /// <summary>Query string of GET api/v1/supplychain/workbench/trend.</summary>
 public sealed class TrendRequest

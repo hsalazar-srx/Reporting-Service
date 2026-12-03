@@ -7,7 +7,7 @@ the Real-Time MSP tracker.
 ## What a person sees
 
 One list of MSP lines for a division: MO, MO start date, item, description, supplier, customer, buyer, type,
-status, buy status, required and short quantities, planned date and PO line, plus what MOVEX says about the PO
+status, Last MSP Status (MSP's buy status), required and short quantities, planned date and PO line, plus what MOVEX says about the PO
 **now** (PO status, ETA), the line's OK/NG, and the three fields people write: **Category**, **Details** and
 **Planners Notes**. Above it, six cards that are one-click filters. Filters: buyer, type, category, search,
 card, OK/NG, sort, include lines gone from MSP. Page sizes 50 and 100; Excel download of the filtered list; bulk
@@ -29,6 +29,16 @@ The PHP MSP on SRXAPP03 runs at 05:30 and writes `MSP<to><from><division><compan
 | Manual run | `POST /api/v1/supplychain/workbench/sync` (admin key); last runs: `GET .../sync` |
 
 Every run is recorded in `SyncRun` (file, rows read, new, updated, closed, reopened, result).
+
+**Freshness on the page (2026-12-03).** The rows and summary responses carry `mspFile: { fileName, writtenAt }`, the
+last `Applied` run for the division (`WorkbenchStore.LastAppliedFile`); a skipped or failed run never replaces it, and a
+division never synced gives `null`. `writtenAt` is the file's server-local time without a zone. The portal shows it
+under the MSP lines ("Daily columns: MSP file of 2026-11-09 05:50") and marks the columns that come from the file
+(Buyer, MO, MO start, Item, Supplier, Customer, Last MSP Status, PO line, Req qty) and the cards counted from it (No PO,
+Overdue to order, Gone from MSP) with ◷. MSP's "Buy status" is labelled
+**Last MSP Status** on screen and in the download; the API field stays `buyStatus`. Why: a PO confirmed after
+05:30 still shows "Unconfirmed PO" (MSP's `MOSTAT = 20` at file time) next to a live PO action that already reflects the
+confirmation (vault `reviews/2026-12-02-email-to-ruwani-buy-status-...`, change 1).
 
 MSP's date range is a setting (`ToDateMonths` in `MSPMelb.conf` on SRXAPP03): 6 months until early November 2026,
 12 since. It decides how many MOs, and so how many lines, a file holds.
@@ -106,4 +116,13 @@ use everyone's budget.
 
 - Card definitions to review with Ruwani and Kar Mei (Not updated window in particular).
 - Planner role has no AD group yet.
-- OK/NG assumption: no PO status other than 20 needs special handling.
+- ~~OK/NG assumption: no PO status other than 20 needs special handling.~~ **Disproved 2026-12-03.** Status 99 means a
+  cancelled order (buyer-confirmed; vault `m3-knowledge/tables/mpline-purchase-order-lines.md`). In UAT, MO 9122798 was
+  linked by the morning file to a PO cancelled later that day. Today such a line:
+  - stays out of No PO until the next file;
+  - can show **OK** from the cancelled line's old confirmed date.
+
+  Planned fix, not built: "PO cancelled in MOVEX", always NG, and back in a needs-action card.
+- **POs raised during the day** stay at "No purchase order" until the next file. A live "PO raised since this
+  morning" label is planned, not built. It will match open MPLINE lines at status 15–74 for the same item and warehouse,
+  created after the file. The PO entry-date column is still to be confirmed in `QSYS2.SYSCOLUMNS`.

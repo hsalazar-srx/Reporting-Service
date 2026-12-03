@@ -200,4 +200,19 @@ public sealed class WorkbenchStoreTests : IDisposable
         _store.WasApplied("MSP-20261102.xlsx", written.AddMinutes(1)).Should().BeFalse(); // re-written file
         _store.LastAppliedRowCount("D").Should().Be(2);
     }
+
+    [Fact]
+    public void LastAppliedFile_IsTheNewestAppliedFile_NotASkippedOrFailedOne()
+    {
+        _store.LastAppliedFile("D").Should().BeNull();
+
+        Apply(Mon, Header("9118010"), Component("9118010", "A"));
+        Apply(Tue, Header("9118010"), Component("9118010", "A"));
+        _store.RecordRun(new SyncRunResult("D", "MSP-20261104.xlsx", SyncRunResult.Failed, "unreadable"),
+            Wed.ToDateTime(new TimeOnly(5, 52)), Wed, Started, Started.AddMinutes(1));
+
+        var file = _store.LastAppliedFile("D");
+        file.Should().Be(new MspFileApplied("MSP-20261103.xlsx", Tue.ToDateTime(new TimeOnly(5, 50))));
+        _store.LastAppliedFile("L").Should().BeNull();
+    }
 }

@@ -252,6 +252,28 @@ public sealed class WorkbenchRowsControllerTests : LineEntryTestBase
         error.Message.Should().Contain("card").And.Contain("noPo").And.Contain("overdueToOrder");
     }
 
+    // ---- which MSP file the lines come from --------------------------------------------------
+
+    [Fact]
+    public async Task Rows_AndSummary_SayWhichMspFileTheLinesComeFrom()
+    {
+        var expected = new MspFileDto("MSP-20261109.xlsx", new DateTime(2026, 11, 9, 5, 50, 0));
+
+        var rows = Body<RowsResponse>(await Controller(role: "manager", user: @"SRXGLOBAL\amanager").Rows(Req()), 200);
+        var summary = Body<SummaryResponse>(await Controller(role: "manager", user: @"SRXGLOBAL\amanager").Summary(SummaryReq()), 200);
+
+        rows.MspFile.Should().Be(expected);
+        summary.MspFile.Should().Be(expected);
+    }
+
+    [Fact]
+    public async Task Rows_ForADivisionNeverSynced_HaveNoMspFile()
+    {
+        var result = await Controller(role: "manager", user: @"SRXGLOBAL\amanager").Rows(Req("X"));
+
+        Body<RowsResponse>(result, 200).MspFile.Should().BeNull();
+    }
+
     // ---- summary -----------------------------------------------------------------------------
 
     private static SummaryRequest SummaryReq(string division = Division, bool refresh = false) =>

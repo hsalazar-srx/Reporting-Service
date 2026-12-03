@@ -217,3 +217,26 @@
   file). The store schema is now 2: a build before this one refuses to open an upgraded store.
 - **Reversibility:** Partly. The server still accepts the old filter parameters, so the portal could go back to
   server paging. The schema 2 column stays; an older build would need it removed by hand.
+
+## 2026-12-03: The Workbench names the MSP file its daily columns come from
+
+- **Date:** 3 December 2026
+- **Context:** Ruwani's team saw "Unconfirmed PO" next to a PO action that had already moved on. MSP's Buy status is
+  `MITPLO.MOSTAT = 20` in the 05:30 file; the PO action is read live from MOVEX (`IBCODT`, `IBPUSL`, `MONNDT`), so a
+  confirmation entered after 05:30 shows in one and not the other until the next morning.
+- **Decision (change 1 of the vault reply `reviews/2026-12-02-email-to-ruwani-buy-status-...`):**
+  - Rows and summary responses carry `mspFile` (file name and written time) from the last applied `SyncRun` of the
+    division; null when none.
+  - The portal states the file time under the MSP lines, and marks ◷ the columns and the cards that come from the file
+    (No PO, Overdue to order, Gone from MSP).
+  - "Buy status" is labelled "Last MSP Status" on screen and in the download. The API field keeps its name.
+- **Alternatives rejected:**
+  - Re-running the PHP MSP during the day: it recalculates everything for one line, runs in the CORP domain, and is
+    built as a mailer.
+- **Follow-up, planned and not built:**
+  - Live corrections on top of the file: a PO raised since the file (status 15–74); a PO cancelled during the day.
+    Status 99 is buyer-confirmed as cancelled on 2026-12-03, and UAT found a line linked to such a PO that could show OK.
+  - Status-15 POs on screen as "Not yet sent".
+  - Recorded in docs 01, 02 and 04.
+- **Consequences:** buyers who filtered or pivoted on the download's "Status" column see it renamed.
+- **Reversibility:** Yes. The response field is additive and the labels are text.
