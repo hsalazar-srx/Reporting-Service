@@ -27,6 +27,7 @@ public static class WorkbenchEntriesSetup
         services.AddSingleton(rules);
         services.AddSingleton(store);
         services.AddSingleton(new LineEntryService(store, rules));
+        services.AddSingleton(new FeedbackService(store));
         AddRows(services, configuration, store, rules);
         return services;
     }

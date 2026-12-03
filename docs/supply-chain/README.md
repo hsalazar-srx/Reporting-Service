@@ -15,6 +15,7 @@ This folder documents every feature of the module, built and planned. One docume
 | 5 | Reports and Categories tabs | R1 built; tabs not built (slice 6) | [05-reports-and-categories.md](05-reports-and-categories.md) |
 | 6 | Supplier replies and MOVEX updates | Idea; needs decisions | [06-supplier-replies.md](06-supplier-replies.md) |
 | 7 | Spreadsheet-style lists; the shared columns and the Category menu per list | Built 2026-11-25 (branches) | [07-spreadsheet-lists-and-shared-columns.md](07-spreadsheet-lists-and-shared-columns.md) |
+| 8 | Feedback and bugs: a form in the module, a list with a status per item (also the UAT channel) | Built 2026-12-04 (branch) | [08-feedback.md](08-feedback.md) |
 
 ---
 
@@ -75,7 +76,7 @@ flowchart LR
     end
     subgraph Portal["SM-Portal"]
         PROXY["/supply-chain/* proxy<br/>role from AD, edit audit"]
-        UI["Workbench · Dashboard ·<br/>Reports · Categories"]
+        UI["Workbench · Dashboard ·<br/>Reports · Categories · Feedback"]
     end
     OUT --> SYNC
     MPLINE --> LIVE
@@ -92,11 +93,11 @@ flowchart LR
 | What | Where |
 |---|---|
 | Domain code | `src/Reporting.Infrastructure/Domains/SupplyChain/` (`MspOutput/`, `Workbench/`, R1 fetcher) |
-| API | `src/Reporting.Api/Controllers/WorkbenchController.cs` (sync, backfill), `WorkbenchEntriesController.cs` (rows, summary, trend, categories, entry), `WorkbenchLiveRowsController.cs` (planned-buys, po-actions) |
+| API | `src/Reporting.Api/Controllers/WorkbenchController.cs` (sync, backfill), `WorkbenchEntriesController.cs` (rows, summary, trend, categories, entry), `WorkbenchLiveRowsController.cs` (planned-buys, po-actions), `WorkbenchFeedbackController.cs` (feedback) |
 | Configuration | `appsettings.json` sections `WorkbenchSync`, `SupplyChainRules`, `WorkbenchLiveRead`, `PlannedBuys` (long-window customers only in the deployed file), `RateLimiting:WorkbenchPermitLimit` |
-| Data file | SQLite at `WorkbenchSync:DatabasePath`, schema 2 since 2026-11-25; upgraded on start, older builds refuse it ([07](07-spreadsheet-lists-and-shared-columns.md)) |
-| UAT set-up | [runbooks/uat-deployment.md](../runbooks/uat-deployment.md) sections 7c (MSP lines, sync) and 7d (PPW, Open PO, schema 2); troubleshooting in [runbooks/TROUBLESHOOTING.md](../runbooks/TROUBLESHOOTING.md) |
-| Decisions | [ai/evidence/decision-log.md](../../ai/evidence/decision-log.md) (2026-11-09 rename, 2026-11-19 consolidation, 2026-11-25 spreadsheet lists and per-list menu, 2026-12-03 MSP file freshness, 2026-12-03 live corrections to the file) |
+| Data file | SQLite at `WorkbenchSync:DatabasePath`, schema 2 since 2026-11-25 ([07](07-spreadsheet-lists-and-shared-columns.md)), schema 3 (Feedback table) from the feedback build ([08](08-feedback.md)); upgraded on start, older builds refuse it |
+| UAT set-up | [runbooks/uat-deployment.md](../runbooks/uat-deployment.md) sections 7c (MSP lines, sync), 7d (PPW, Open PO, schema 2), 7e (live corrections) and 7f (feedback, schema 3); troubleshooting in [runbooks/TROUBLESHOOTING.md](../runbooks/TROUBLESHOOTING.md) |
+| Decisions | [ai/evidence/decision-log.md](../../ai/evidence/decision-log.md) (2026-11-09 rename, 2026-11-19 consolidation, 2026-11-25 spreadsheet lists and per-list menu, 2026-12-03 MSP file freshness, 2026-12-03 live corrections to the file, 2026-12-04 feedback in the module) |
 | Portal | SM-Portal `src/Controllers/SupplyChainController.cs`, `src/Services/SupplyChainAccess.cs`, `frontend/src/components/supply-chain/` |
 | Verification queries (local, not in a repo) | `C:\Projects\MSP\context\DBSRV-discovery\07`, `12`, `13`, `14` `*.sql` |
 | Knowledge vault | design notes `reviews/2026-11-03-supply-chain-buyer-view-design-note.md`, `reviews/2026-11-19-supply-chain-workbench-adds-ppw-planned-buys-and-open-po-actions-design-note.md`; project `projects/purchasing-process-improvements.md` |

@@ -96,6 +96,29 @@ public sealed class WorkbenchStoreMigrationTests : IDisposable
     }
 
     [Fact]
+    public void AVersion2Store_IsUpgradedTo3_WithAFeedbackTable_AndKeepsWhatItHeld()
+    {
+        CreateVersion1Store();
+        new WorkbenchStore(_path).EnsureSchema();                        // as the 2026-11-25 build left it...
+        using (var connection = Connect())
+        {
+            connection.Execute("DROP TABLE Feedback; UPDATE SchemaInfo SET Version = 2;");   // ...before Feedback existed
+        }
+
+        var store = new WorkbenchStore(_path);
+        store.EnsureSchema();
+
+        WorkbenchStore.SchemaVersion.Should().Be(3);
+        using var check = Connect();
+        check.ExecuteScalar<int>("SELECT MAX(Version) FROM SchemaInfo;").Should().Be(3);
+        check.ExecuteScalar<long>("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'Feedback';")
+            .Should().Be(1);
+        ByName(store)["Sourcing hold"].Views.Should().Equal(CategoryView.Msp);
+        new FeedbackService(store).Submit(new SupplyChainCaller(@"SRXGLOBAL\abuyer", SupplyChainRole.Buyer, []),
+            FeedbackKind.Bug, "works after the upgrade", null).Outcome.Should().Be(FeedbackOutcome.Saved);
+    }
+
+    [Fact]
     public void AVersion1StoreWithAnEmptyMenu_IsLeftForTheSeed()
     {
         CreateVersion1Store();
@@ -116,6 +139,6 @@ public sealed class WorkbenchStoreMigrationTests : IDisposable
         store.EnsureSchema();
 
         using var connection = Connect();
-        connection.ExecuteScalar<int>("SELECT MAX(Version) FROM SchemaInfo;").Should().Be(2);
+        connection.ExecuteScalar<int>("SELECT MAX(Version) FROM SchemaInfo;").Should().Be(WorkbenchStore.SchemaVersion);
     }
 }

@@ -269,3 +269,30 @@
   after the morning sync.
 - **Assumption:** the AS/400 entry time and the MSP file time are both Melbourne local time.
 - **Reversibility:** Yes. Empty `CancelledStatuses` turns the first off; the rest is additive response fields.
+
+## 2026-12-04: Feedback and bugs are raised and followed inside the Workbench
+
+- **Date:** 4 December 2026
+- **Context:** Hector (2026-11-30) asked for a form inside the module and a list with a status per item. Comments came
+  by e-mail and chat. UAT, including testers on test accounts, needs one channel.
+- **Decision:**
+  - A `Feedback` table in the Workbench store (schema 3), behind `POST`, `GET` and `PATCH .../workbench/feedback`.
+    Any role raises an item, and everyone sees every item. Only managers (IT through `pur-admin`) change the status
+    (new, in-progress, fixed, wont-fix, answered) and answer.
+  - The page attaches a small JSON context: the tab, the list, the division, up to 10 line keys, and the browser. It
+    is shown to the person before sending, and capped at 2,000 characters by the server. Identity comes from the
+    sign-in headers, never the form.
+  - The SM-Portal audit records the kind, id and status of each write. It never records the text, the context or the
+    answer.
+  - "Report a problem with these lines" sits on the MSP lines bulk bar, not a per-row menu, because the grid has no
+    row menu and the bulk bar already acts on ticked rows.
+- **Alternatives rejected:**
+  - E-mail to IT support: nothing tracks the status, and the reporter can't see the answer.
+  - An external tracker (GitHub issues, Jira): business users have no accounts, and test accounts couldn't use it.
+  - Keeping items private to the reporter: the team is small and duplicates are useful to see.
+- **Consequences:**
+  - The store goes to schema 3. An older build refuses the file, so rolling back past this release restores the
+    pre-deploy copy (runbook 7f.1).
+  - Free text from users is stored in the Workbench store, under the same backup and access as entries.
+- **Reversibility:** Yes, by fixing forward. The table is additive. Removing the feature means hiding the button and
+  tab; the stored items stay.

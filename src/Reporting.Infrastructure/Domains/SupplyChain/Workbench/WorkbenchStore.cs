@@ -51,8 +51,11 @@ public sealed record DailyTotal(DateOnly Day, string Kind, string Bucket, int Co
 /// </summary>
 public sealed class WorkbenchStore(string databasePath, int busyTimeoutSeconds = 5)
 {
-    /// <summary>1: first release. 2: Category entries say which views they are offered on (<see cref="CategoryView"/>).</summary>
-    public const int SchemaVersion = 2;
+    /// <summary>
+    /// 1: first release. 2: Category entries say which views they are offered on (<see cref="CategoryView"/>).
+    /// 3: the Feedback table (feedback and bugs raised from the Workbench, 2026-12-03).
+    /// </summary>
+    public const int SchemaVersion = 3;
 
     private readonly string _connectionString = new SqliteConnectionStringBuilder
     {
@@ -206,16 +209,37 @@ public sealed class WorkbenchStore(string databasePath, int busyTimeoutSeconds =
                 UpdatedBy     TEXT NOT NULL,
                 UpdatedUtc    TEXT NOT NULL,
                 PRIMARY KEY (Warehouse, Item));
+
+            -- Feedback and bugs raised from the Workbench (schema 3). Context is the JSON the page sent with it.
+            CREATE TABLE IF NOT EXISTS Feedback (
+                Id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                CreatedUtc TEXT NOT NULL,
+                CreatedBy  TEXT NOT NULL,
+                Role       TEXT NOT NULL,
+                Kind       TEXT NOT NULL,
+                Text       TEXT NOT NULL,
+                Context    TEXT,
+                Status     TEXT NOT NULL,
+                StatusBy   TEXT,
+                StatusUtc  TEXT,
+                Response   TEXT);
             """);
 
         var version = connection.ExecuteScalar<int?>("SELECT MAX(Version) FROM SchemaInfo;");
         if (version is null)
+        {
             connection.Execute("INSERT INTO SchemaInfo (Version) VALUES (@SchemaVersion);", new { SchemaVersion });
-        else if (version > SchemaVersion)
+            return;
+        }
+
+        if (version > SchemaVersion)
             throw new InvalidOperationException(
                 $"Workbench database {databasePath} is schema version {version}; this build knows only up to {SchemaVersion}.");
-        else if (version < 2)
+        if (version < 2)
             UpgradeToVersion2(connection);
+        if (version < 3)
+            // The Feedback table was created above; only the version moves, so an older build refuses the file.
+            connection.Execute("UPDATE SchemaInfo SET Version = 3;");
     }
 
     /// <summary>
@@ -602,6 +626,80 @@ public sealed class WorkbenchStore(string databasePath, int busyTimeoutSeconds =
     }
 
     private sealed record AppliedFileRow(string FileName, string FileWrittenAt);
+
+    // ---- Feedback ------------------------------------------------------------------------------
+
+    private const string FeedbackColumns =
+        "Id, CreatedUtc, CreatedBy, Role, Kind, Text, Context, Status, StatusBy, StatusUtc, Response";
+
+    /// <summary>Stores a new item and returns it as stored.</summary>
+    public FeedbackItem AddFeedback(DateTime createdUtc, string createdBy, string role, string kind, string text,
+        string? context, string status)
+    {
+        using var connection = Open();
+        var id = connection.ExecuteScalar<long>("""
+            INSERT INTO Feedback (CreatedUtc, CreatedBy, Role, Kind, Text, Context, Status)
+            VALUES (@createdUtc, @createdBy, @role, @kind, @text, @context, @status);
+            SELECT last_insert_rowid();
+            """, new { createdUtc = Stamp(createdUtc), createdBy, role, kind, text, context, status });
+        return GetFeedback(connection, id)!;
+    }
+
+    /// <summary>Items newest first, optionally only one status and only one person's (account compared without case).</summary>
+    public IReadOnlyList<FeedbackItem> ListFeedback(string? status, string? createdBy)
+    {
+        using var connection = Open();
+        return connection.Query<FeedbackRow>($"""
+            SELECT {FeedbackColumns} FROM Feedback
+             WHERE (@status IS NULL OR Status = @status)
+               AND (@createdBy IS NULL OR CreatedBy = @createdBy COLLATE NOCASE)
+             ORDER BY CreatedUtc DESC, Id DESC;
+            """, new { status, createdBy }).Select(r => r.ToItem()).ToList();
+    }
+
+    public FeedbackItem? GetFeedback(long id)
+    {
+        using var connection = Open();
+        return GetFeedback(connection, id);
+    }
+
+    /// <summary>Sets the status, and the answer when one is given; null when there is no such item.</summary>
+    public FeedbackItem? UpdateFeedbackStatus(long id, string status, string? response, string by, DateTime atUtc)
+    {
+        using var connection = Open();
+        var changed = connection.Execute("""
+            UPDATE Feedback SET Status = @status, Response = COALESCE(@response, Response), StatusBy = @by, StatusUtc = @at
+             WHERE Id = @id;
+            """, new { id, status, response, by, at = Stamp(atUtc) });
+        return changed == 0 ? null : GetFeedback(connection, id);
+    }
+
+    private static FeedbackItem? GetFeedback(SqliteConnection connection, long id) =>
+        connection.QuerySingleOrDefault<FeedbackRow>($"SELECT {FeedbackColumns} FROM Feedback WHERE Id = @id;", new { id })
+            ?.ToItem();
+
+    /// <summary>Reads back a time written by <see cref="Stamp"/> as UTC.</summary>
+    private static DateTime ParseStamp(string text) =>
+        DateTime.ParseExact(text, "yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal);
+
+    private sealed class FeedbackRow
+    {
+        public long Id { get; set; }
+        public string CreatedUtc { get; set; } = "";
+        public string CreatedBy { get; set; } = "";
+        public string Role { get; set; } = "";
+        public string Kind { get; set; } = "";
+        public string Text { get; set; } = "";
+        public string? Context { get; set; }
+        public string Status { get; set; } = "";
+        public string? StatusBy { get; set; }
+        public string? StatusUtc { get; set; }
+        public string? Response { get; set; }
+
+        public FeedbackItem ToItem() => new(Id, ParseStamp(CreatedUtc), CreatedBy, Role, Kind, Text, Context, Status, StatusBy,
+            StatusUtc is null ? null : ParseStamp(StatusUtc), Response);
+    }
 
     /// <summary>
     /// The PO lines on the division's open lines, whoever's they are: POs MSP already allocated, so not "raised since the

@@ -356,3 +356,51 @@ public sealed record PoActionTypeDto(string Code, string Name, string? Hint);
 public sealed record PoActionsResponse(
     IReadOnlyList<PoActionRowDto> Rows, int Total, int Page, int PageSize, IReadOnlyList<PoActionTypeDto> ActionTypes,
     bool LiveAvailable, string CorrelationId);
+
+// ---- Feedback ------------------------------------------------------------------------------------
+
+/// <summary>Body of POST api/v1/supplychain/workbench/feedback.</summary>
+public sealed class FeedbackCreateRequest
+{
+    /// <summary>bug, idea or question.</summary>
+    public string? Kind { get; set; }
+
+    /// <summary>What happened or what is wanted; up to 4,000 characters.</summary>
+    public string? Text { get; set; }
+
+    /// <summary>
+    /// What the page was showing, as a JSON object the person saw before sending (tab, filters, the row raised from,
+    /// app version, browser); up to 2,000 characters. Optional.
+    /// </summary>
+    public System.Text.Json.JsonElement? Context { get; set; }
+}
+
+/// <summary>Query string of GET api/v1/supplychain/workbench/feedback.</summary>
+public sealed class FeedbackListRequest
+{
+    /// <summary>Only items at this status (new, in-progress, fixed, wont-fix, answered).</summary>
+    public string? Status { get; set; }
+
+    /// <summary>Only the caller's own items.</summary>
+    public bool Mine { get; set; }
+}
+
+/// <summary>Body of PATCH api/v1/supplychain/workbench/feedback/{id}. Managers only.</summary>
+public sealed class FeedbackUpdateRequest
+{
+    public string? Status { get; set; }
+
+    /// <summary>The answer to the person, up to 2,000 characters; null keeps the one given before.</summary>
+    public string? Response { get; set; }
+}
+
+/// <summary>An item of feedback. Times are UTC; Context is the JSON text the page sent, or null.</summary>
+public sealed record FeedbackDto(
+    long Id, DateTime CreatedUtc, string CreatedBy, string Role, string Kind, string Text, string? Context, string Status,
+    string? StatusBy, DateTime? StatusUtc, string? Response);
+
+public sealed record FeedbackSavedResponse(FeedbackDto Item, string CorrelationId);
+
+/// <summary>Items newest first, with the kinds and statuses the screen offers.</summary>
+public sealed record FeedbackListResponse(
+    IReadOnlyList<FeedbackDto> Items, IReadOnlyList<string> Kinds, IReadOnlyList<string> Statuses, string CorrelationId);

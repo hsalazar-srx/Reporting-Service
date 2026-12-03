@@ -898,6 +898,35 @@ Invoke-RestMethod -Headers $h "$base/po-actions?division=D&actions=NOT_SENT&page
 
 ---
 
+## Section 7f: Feedback and bugs, Workbench schema 3 (release of 2026-12-04)
+
+A Feedback button and tab in the Supply Chain module (`docs/supply-chain/08-feedback.md`). No new settings.
+
+### 7f.1 The data file upgrades itself
+
+On the first start, the service upgrades `supplychain.db` from schema 2 to schema 3 by adding an empty `Feedback`
+table. Nothing else changes, and there is nothing to run by hand. Take the 6.2 copy of the file first as usual: an
+older build refuses a schema-3 file and logs `… is schema version 3; this build knows only up to 2`. Rolling back past
+this release therefore means restoring that copy (Section 8, Step 2b), and feedback raised since the deploy is lost.
+
+### 7f.2 Check
+
+```powershell
+Invoke-RestMethod -Headers $h "$base/feedback" | Select-Object @{n='items';e={$_.items.Count}}, statuses
+# Expected: items 0 on the first deploy; statuses new, in-progress, fixed, wont-fix, answered
+```
+
+Then, **after SM-Portal is deployed**, open Supply Chain. Click **Feedback or a problem**, send a test item, and
+check it appears in the Feedback tab. As a manager, set it to `answered` with a short answer. The SM-Portal audit log
+shows two `supplychain/feedback` events, with the kind and id but no text.
+
+| What you see | Meaning | First action |
+|---|---|---|
+| 503 `WORKBENCH_NOT_CONFIGURED` on feedback only | The pool runs a build without the feedback controller's registration. | Check the deployed build. |
+| Workbench calls fail and the log has the schema-version line | An older build is running against the upgraded file. | 7f.1. |
+
+---
+
 ## Section 8: Rollback Procedure
 
 Use this procedure if smoke tests fail and the issue cannot be resolved quickly.
@@ -920,10 +949,11 @@ $backupPath = "C:\Deployments\Reporting\ReportingService_YYYYMMDD_HHmm"
 Write-Host "IIS physical path swapped to: $backupPath"
 ```
 
-**Step 2b — Only when rolling back past the Workbench release of 2026-11-25: restore the data file**
+**Step 2b — Only when rolling back past a Workbench schema upgrade (releases of 2026-11-25 and 2026-12-04): restore the data file**
 
-That release upgrades `supplychain.db` to schema 2, which older builds refuse (Section 7d.1). Put back the copy taken
-in 6.2. Buyers' Workbench entries made since the deploy are lost, so prefer fixing forward when you can.
+Those releases upgrade `supplychain.db` to schema 2 (Section 7d.1) and schema 3 (Section 7f.1), which older builds
+refuse. Put back the copy taken in 6.2. Buyers' Workbench entries and feedback made since the deploy are lost, so
+prefer fixing forward when you can.
 
 ```powershell
 $dbPath = "E:\data\supplychain.db"                    # ← WorkbenchSync:DatabasePath
