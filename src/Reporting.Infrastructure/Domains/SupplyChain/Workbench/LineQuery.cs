@@ -69,6 +69,7 @@ public static class ListPaging
 }
 
 /// <summary>A stored MSP line with the entry written against it. No MOVEX data yet.</summary>
+/// <param name="LeadTimeDays">The item's lead time in weekdays, as MSP wrote it; null in files from before 14 Oct 2026.</param>
 public sealed record WorkbenchLine(
     string LineKey,
     string MoOrder,
@@ -86,7 +87,8 @@ public sealed record WorkbenchLine(
     DateOnly? PlannedDate,
     string? PoLine,
     DateOnly? ClosedDate,
-    LineEntryRecord Entry);
+    LineEntryRecord Entry,
+    int? LeadTimeDays = null);
 
 /// <param name="Lines">The requested page.</param>
 /// <param name="Total">Lines matching across all pages.</param>

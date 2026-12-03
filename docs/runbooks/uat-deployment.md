@@ -8,7 +8,7 @@
 | **IIS Sub-Application** | `/reporting` |
 | **Environment** | UAT (`ASPNETCORE_ENVIRONMENT=UAT`) |
 | **Reviewing Agents** | developer-dotnet · validator-iis-deploy · developer-integration · architect-system-design |
-| **Last Updated** | 2026-11-25 (Section 7d: PPW planned buys, Open PO actions, Workbench database schema 2) |
+| **Last Updated** | 2026-12-03 (Section 7e: live corrections to the MSP file, `CancelledStatuses`) |
 
 ---
 
@@ -857,6 +857,44 @@ and Open PO actions: each loads its whole list, and the Category dropdown offers
 | 400 "Division L has no PPW window configured" | `PlannedBuys:WindowDays` lacks that division. | 7d.2. |
 | Long-lead customers' buys missing beyond 14 days | `LongWindowCustomers` is empty or not in a file the pool loads. | 7d.2; check which file (7c.3). |
 | Workbench calls fail and the log has the schema-version line | An older build is running against the upgraded file. | 7d.1. |
+
+---
+
+## Section 7e: Live corrections to the MSP file (release of 2026-12-03)
+
+The MSP lines now show a PO cancelled in MOVEX, a PO raised since the morning file, and POs not yet sent (status 15).
+See `docs/supply-chain/01-workbench-msp-lines.md`, "Corrections to the morning file". No schema change.
+
+### 7e.1 Add `CancelledStatuses` to the environment's appsettings file
+
+In the same file as `SupplyChainRules` today (7c.3 explains which file the pool loads), next to `NoEtaStatuses`:
+
+```json
+"SupplyChainRules": {
+  "OkCategory": "Received",
+  "NoEtaStatuses": [ "20" ],
+  "CancelledStatuses": [ "99" ],
+  "ManagerOnlyBuyerCodes": [ "PRGMGRD01", "PRGMGRL01" ]
+}
+```
+
+Without it a cancelled PO is not recognised: the line keeps the old confirmed date and can show OK. Nothing fails, so
+check it is there.
+
+### 7e.2 Check
+
+```powershell
+Invoke-RestMethod -Headers $h "$base/rows?division=D&pageSize=5" | Select-Object liveAvailable, newPosChecked, mspFile
+# Expected: liveAvailable True; newPosChecked True; mspFile with this morning's file
+
+Invoke-RestMethod -Headers $h "$base/po-actions?division=D&actions=NOT_SENT&pageSize=5" | Select-Object total
+# Expected: a small number (released POs B2B has not sent yet); 0 is possible
+```
+
+| What you see | Meaning | First action |
+|---|---|---|
+| `newPosChecked: False`, `liveAvailable: True` | The open PO lines read failed while the PO line read worked. | The log line "Open PO lines could not be read"; 7d.3. |
+| A line whose PO is cancelled still shows OK | `CancelledStatuses` is missing from the file the pool loads. | 7e.1. |
 
 ---
 

@@ -30,6 +30,11 @@ public enum LiveData
 /// The weekly supplier action report's action for the row's PO line, when the line is open in MOVEX; null when it
 /// is not, when the row has no PO line, or when the actions could not be read.
 /// </param>
+/// <param name="RaisedSinceFile">
+/// On a line the file says has no PO (or whose PO is now cancelled): the first PO raised for its item since the file was
+/// written (<see cref="SinceFile"/>). Null otherwise, and when it could not be looked for.
+/// </param>
+/// <param name="PoCancelled">The PO line is at a cancelled status in MOVEX now (99).</param>
 public sealed record WorkbenchRow(
     WorkbenchLine Line,
     LiveData Live,
@@ -37,7 +42,9 @@ public sealed record WorkbenchRow(
     DateOnly? Eta,
     DateOnly? RequestedDate,
     OkNg? OkNg,
-    PoActionRow? PoAction = null);
+    PoActionRow? PoAction = null,
+    RaisedPo? RaisedSinceFile = null,
+    bool PoCancelled = false);
 
 /// <param name="Rows">The requested page.</param>
 /// <param name="Total">Rows matching across all pages (after the OK/NG filter, if one was given).</param>
@@ -45,7 +52,14 @@ public sealed record WorkbenchRow(
 /// False when MOVEX could not be read. The rows are still the stored ones; with an OK/NG filter there are none,
 /// because the filter cannot be applied.
 /// </param>
-public sealed record RowsResult(IReadOnlyList<WorkbenchRow> Rows, int Total, bool LiveAvailable);
+/// <param name="NewPosChecked">
+/// False when POs raised since the MSP file could not be looked for (the open PO lines could not be read, or are not
+/// configured): No PO and Overdue to order are then the file's view.
+/// </param>
+public sealed record RowsResult(IReadOnlyList<WorkbenchRow> Rows, int Total, bool LiveAvailable, bool NewPosChecked = false);
 
-/// <summary>Every line a caller may see, joined with MOVEX. LiveAvailable is false when MOVEX could not be read.</summary>
-public sealed record LoadedRows(IReadOnlyList<WorkbenchRow> Rows, bool LiveAvailable);
+/// <summary>
+/// Every line a caller may see, joined with MOVEX. LiveAvailable is false when the PO lines could not be read;
+/// NewPosChecked is false when POs raised since the file could not be looked for.
+/// </summary>
+public sealed record LoadedRows(IReadOnlyList<WorkbenchRow> Rows, bool LiveAvailable, bool NewPosChecked = false);

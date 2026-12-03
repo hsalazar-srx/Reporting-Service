@@ -19,6 +19,10 @@ namespace Reporting.Infrastructure.Domains.SupplyChain.Workbench;
 ///
 /// If MOVEX cannot be read the stored rows still come back with <see cref="LiveData.Unavailable"/>; the
 /// OK/NG filter and the cards that need MOVEX (NG, Awaiting confirmation) then return nothing and say so.
+///
+/// Two corrections to the morning file (2026-12-03): a PO line cancelled in MOVEX is NG and back in No PO, and a No PO
+/// line shows the PO raised for its item since the file (<see cref="SinceFile"/>), from the division's open PO lines.
+/// If those cannot be read the file's view stands and <see cref="RowsResult.NewPosChecked"/> says so.
 /// </summary>
 public sealed class WorkbenchRowsService(
     WorkbenchStore store,
@@ -40,15 +44,10 @@ public sealed class WorkbenchRowsService(
         {
             var scoped = query with { OwnerCodes = OwnerCodesFor(caller) };
             var page = store.QueryLines(scoped);
-            var (found, available) = await LookUpAsync(page.Lines, refresh, cancellationToken).ConfigureAwait(false);
-            var joined = page.Lines.Select(l => Join(l, found, available)).ToList();
-            return new RowsResult(await WithActionsAsync(query.Division, joined, refresh, cancellationToken).ConfigureAwait(false),
-                page.Total, available);
+            var (rows, available, newPosChecked) = await JoinAsync(query.Division, page.Lines, refresh, cancellationToken)
+                .ConfigureAwait(false);
+            return new RowsResult(rows, page.Total, available, newPosChecked);
         }
-
-        // The division's open PO actions do not depend on the lines, so they are read while the lines and their PO
-        // status are (two MOVEX reads side by side; one after the other made a cold whole list take about 3 s).
-        var actions = ReadActionsAsync(query.Division, refresh, cancellationToken);
 
         // The Gone card is the one place gone lines are wanted whatever the caller asked for.
         var all = await LoadAllAsync(caller, card == Card.Gone ? query with { IncludeGone = true } : query, refresh,
@@ -56,59 +55,15 @@ public sealed class WorkbenchRowsService(
 
         // A filter that needs MOVEX's answer cannot be applied without it, and is not guessed.
         var needsLive = okNgFilter is not null || (card is { } chosen && Cards.NeedsLive(chosen));
-        if (needsLive && !all.LiveAvailable) return new RowsResult([], 0, LiveAvailable: false);
+        if (needsLive && !all.LiveAvailable) return new RowsResult([], 0, LiveAvailable: false, all.NewPosChecked);
 
         var context = NewCardContext();
         var matching = all.Rows
             .Where(r => card is null || Cards.Matches(card.Value, r, context))
             .Where(r => okNgFilter is null || r.OkNg == okNgFilter)
             .ToList();
-        var rows = ListPaging.Take(matching, query.All, query.EffectivePage, query.EffectivePageSize);
-        return new RowsResult(Attach(rows, await actions.ConfigureAwait(false)), matching.Count, all.LiveAvailable);
-    }
-
-    /// <summary>
-    /// Every open PO line's action in the division, or null if there is no action source or it cannot be read: the
-    /// actions are extra, not needed to work a line. Never throws, so it can run alongside other reads.
-    /// </summary>
-    private async Task<IReadOnlyDictionary<PoLineRef, PoActionRow>?> ReadActionsAsync(
-        string division, bool refresh, CancellationToken cancellationToken)
-    {
-        if (poActions is null) return null;
-        try
-        {
-            return await poActions.ForDivisionAsync(division, refresh, cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception e) when (e is not OperationCanceledException)
-        {
-            logger.LogWarning(e, "[WorkbenchRows] Open PO actions could not be read for division {Division}; rows shown without them",
-                division);
-            return null;
-        }
-    }
-
-    private static IReadOnlyList<WorkbenchRow> Attach(
-        IReadOnlyList<WorkbenchRow> rows, IReadOnlyDictionary<PoLineRef, PoActionRow>? actions) =>
-        actions is null
-            ? rows
-            : rows.Select(r => PoLineRef.TryParse(r.Line.PoLine, out var reference) && actions.TryGetValue(reference, out var action)
-                    ? r with { PoAction = action }
-                    : r)
-                .ToList();
-
-    /// <summary>
-    /// Adds the supplier report's action to the shown rows whose PO line is open (one read of the division's open PO
-    /// lines, shared through the live cache). Only the page is enriched, so the summary and cards never pay for it.
-    /// If the actions cannot be read the rows come back without them: they are extra, not needed to work the line.
-    /// </summary>
-    private async Task<IReadOnlyList<WorkbenchRow>> WithActionsAsync(
-        string division, IReadOnlyList<WorkbenchRow> rows, bool refresh, CancellationToken cancellationToken)
-    {
-        if (poActions is null) return rows;
-
-        // A page with no PO lines does not need the actions at all.
-        if (!rows.Any(r => PoLineRef.TryParse(r.Line.PoLine, out _))) return rows;
-        return Attach(rows, await ReadActionsAsync(division, refresh, cancellationToken).ConfigureAwait(false));
+        return new RowsResult(ListPaging.Take(matching, query.All, query.EffectivePage, query.EffectivePageSize),
+            matching.Count, all.LiveAvailable, all.NewPosChecked);
     }
 
     /// <summary>
@@ -120,8 +75,86 @@ public sealed class WorkbenchRowsService(
     {
         var scoped = query with { OwnerCodes = OwnerCodesFor(caller) };
         var all = store.QueryAllLines(scoped);
-        var (found, available) = await LookUpAsync(all.Lines, refresh, cancellationToken).ConfigureAwait(false);
-        return new LoadedRows(all.Lines.Select(l => Join(l, found, available)).ToList(), available);
+        var (rows, available, newPosChecked) = await JoinAsync(query.Division, all.Lines, refresh, cancellationToken)
+            .ConfigureAwait(false);
+        return new LoadedRows(rows, available, newPosChecked);
+    }
+
+    /// <summary>
+    /// The lines joined with their PO line as MOVEX holds it, then with the division's open PO lines: the supplier
+    /// report's action, and the PO raised since the file. The two MOVEX reads run side by side (one after the other
+    /// made a cold whole list take about 3 s, 2026-11-25), and the open PO lines are read only when a line needs them.
+    /// </summary>
+    private async Task<(IReadOnlyList<WorkbenchRow> Rows, bool LiveAvailable, bool NewPosChecked)> JoinAsync(
+        string division, IReadOnlyList<WorkbenchLine> lines, bool refresh, CancellationToken cancellationToken)
+    {
+        var openPos = NeedsOpenPos(lines)
+            ? ReadOpenPosAsync(division, refresh, cancellationToken)
+            : Task.FromResult(poActions is null ? OpenPoView.NotRead : OpenPoView.NothingToCheck);
+        var (found, available) = await LookUpAsync(lines, refresh, cancellationToken).ConfigureAwait(false);
+        var view = await openPos.ConfigureAwait(false);
+
+        var rows = lines.Select(l => WithOpenPos(Join(l, found, available), view)).ToList();
+        return (rows, available, view.Checked);
+    }
+
+    /// <summary>
+    /// What the division's open PO lines say beyond each line's own PO line. <see cref="Checked"/> is false when they
+    /// were not read, so a missing PO raised since the file means "not looked for", not "none".
+    /// </summary>
+    private sealed record OpenPoView(
+        IReadOnlyDictionary<PoLineRef, PoActionRow>? Actions, IReadOnlyDictionary<string, RaisedPo> RaisedByItem, bool Checked)
+    {
+        private static readonly IReadOnlyDictionary<string, RaisedPo> NoneRaised = new Dictionary<string, RaisedPo>();
+
+        public static readonly OpenPoView NotRead = new(null, NoneRaised, false);
+        public static readonly OpenPoView NothingToCheck = new(null, NoneRaised, true);
+    }
+
+    /// <summary>A line with a PO line can carry its action; a line with no PO may have one raised since the file.</summary>
+    private static bool NeedsOpenPos(IEnumerable<WorkbenchLine> lines) =>
+        lines.Any(l => PoLineRef.TryParse(l.PoLine, out _) || Cards.IsNoPoBuyStatus(l.BuyStatus));
+
+    /// <summary>
+    /// The division's open PO lines with their action, and the POs raised since the file. Never throws: when there is
+    /// no source or MOVEX cannot be read the rows come back without either and say so, so it can run beside other reads.
+    /// </summary>
+    private async Task<OpenPoView> ReadOpenPosAsync(string division, bool refresh, CancellationToken cancellationToken)
+    {
+        if (poActions is null) return OpenPoView.NotRead;
+
+        IReadOnlyDictionary<PoLineRef, PoActionRow> actions;
+        try
+        {
+            actions = await poActions.ForDivisionAsync(division, refresh, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            logger.LogWarning(e,
+                "[WorkbenchRows] Open PO lines could not be read for division {Division}; rows shown without actions or POs raised since the file",
+                division);
+            return OpenPoView.NotRead;
+        }
+
+        var file = store.LastAppliedFile(division);
+        var raised = file is null
+            ? OpenPoView.NothingToCheck.RaisedByItem
+            : SinceFile.RaisedByItem(actions.Values.Select(r => r.Action), file.WrittenAt, store.PoLinesOnOpenLines(division));
+        return new OpenPoView(actions, raised, Checked: true);
+    }
+
+    private static WorkbenchRow WithOpenPos(WorkbenchRow row, OpenPoView view)
+    {
+        var line = row.Line;
+        if (view.Actions is { } actions && PoLineRef.TryParse(line.PoLine, out var reference) &&
+            actions.TryGetValue(reference, out var action))
+            row = row with { PoAction = action };
+
+        if (line.ClosedDate is null && (row.PoCancelled || Cards.IsNoPoBuyStatus(line.BuyStatus)) &&
+            view.RaisedByItem.TryGetValue(line.Item.Trim(), out var raised))
+            row = row with { RaisedSinceFile = raised };
+
+        return row;
     }
 
     /// <summary>Today (the server's local date, as the sync uses) and now, for the cards that depend on the date.</summary>
@@ -170,11 +203,15 @@ public sealed class WorkbenchRowsService(
     private WorkbenchRow Row(WorkbenchLine line, LiveData state, LivePoLine? po)
     {
         var eta = po?.Eta(policy);
-        var okNg = state == LiveData.Unavailable
-            ? KnownWithoutEta(line)
+
+        // A cancelled PO line is NG whatever the category: there is no PO behind the line any more (2026-12-03).
+        var cancelled = po is not null && policy.IsCancelled(po.StatusLow);
+        var okNg = state == LiveData.Unavailable ? KnownWithoutEta(line)
+            : cancelled ? OkNg.Ng
             : policy.Evaluate(line.Entry.Category, eta, line.MoStartDate);
 
-        return new WorkbenchRow(line, state, po?.StatusLow, eta, po is null ? null : Day(po.RequestedDate), okNg);
+        return new WorkbenchRow(line, state, po?.StatusLow, eta, po is null ? null : Day(po.RequestedDate), okNg,
+            PoCancelled: cancelled);
     }
 
     /// <summary>Without MOVEX only a line in the OK category is known (it needs no ETA); any other is unknown.</summary>

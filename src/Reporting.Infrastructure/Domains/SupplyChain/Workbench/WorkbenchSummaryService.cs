@@ -10,9 +10,12 @@ public sealed record BuyerBacklog(
 /// <summary>
 /// The Dashboard's figures. <see cref="OpenLines"/> counts lines still in the MSP output; <see cref="Cards"/> has one
 /// count per card (null when it needs MOVEX and MOVEX could not be read). LiveAvailable is false in that case.
+/// NewPosChecked is false when POs raised since the MSP file could not be looked for: No PO and Overdue to order are
+/// then the file's view.
 /// </summary>
 public sealed record SummaryResult(
-    int OpenLines, IReadOnlyDictionary<Card, int?> Cards, IReadOnlyList<BuyerBacklog> Backlog, bool LiveAvailable);
+    int OpenLines, IReadOnlyDictionary<Card, int?> Cards, IReadOnlyList<BuyerBacklog> Backlog, bool LiveAvailable,
+    bool NewPosChecked = false);
 
 /// <summary>
 /// A count per card and a backlog per buyer, for what the caller may see. Built on the same joined rows and card
@@ -45,7 +48,7 @@ public sealed class WorkbenchSummaryService(WorkbenchRowsService rows)
             .ThenBy(b => b.Buyer, StringComparer.Ordinal)
             .ToList();
 
-        return new SummaryResult(open.Count, cards, backlog, live);
+        return new SummaryResult(open.Count, cards, backlog, live, loaded.NewPosChecked);
     }
 
     /// <summary>Buyer codes are upper case in MOVEX, but MSP text is not trusted to be: one buyer is one row.</summary>

@@ -51,10 +51,12 @@ supplier's report always agree. Port: `MSP/context/DBSRV-discovery/14-opo-action
 
 `MPLINE` joined to `MPHEAD`, `CIDMAS` (supplier) and `MITBAL` (buyer = `MBBUYE`):
 
-- lowest status `IBPUSL` 20–74. So a PO released but not yet printed or sent (status 15, MSP's "Order not printed") is
-  not listed until B2B sends it. Found in UAT on 2026-12-03 (vault Buy status note, "B2B gap"). Whether B2B moves 15 → 20
-  quickly and every time is unverified. Planned, not built: show status 15 on screen as "Not yet sent", and keep the
-  supplier report download at 20–74 so it stays a line-for-line port;
+- lowest status `IBPUSL` 15–74. The report itself lists 20–74, so a PO released but not yet printed or sent (status 15,
+  MSP's "Order not printed") was not listed until B2B sent it. Found in UAT on 2026-12-03 (vault Buy status note, "B2B
+  gap"); whether B2B moves 15 → 20 quickly and every time is unverified. Since 2026-12-03 status 15 lines are read with
+  their own code `NOT_SENT` ("Not yet sent"), ahead of every rule of the report, so no action is guessed for them (the
+  report's rules would have said "Please confirm order"). The portal's supplier report download leaves them out, so
+  the sheet stays the report's 20–74 lines. Lines at 20–74 get exactly the action they had before;
 - not fully received: `IBORQA - IBRVQA > 0`;
 - facility `IAFACI <> 'P'`; order type `IAORTY` not `040` or `H40`.
 

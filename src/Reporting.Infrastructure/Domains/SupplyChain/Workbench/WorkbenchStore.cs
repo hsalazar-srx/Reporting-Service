@@ -325,7 +325,7 @@ public sealed class WorkbenchStore(string databasePath, int busyTimeoutSeconds =
         var rows = connection.Query<StoredLineRow>($"""
             SELECT l.LineKey, l.MoOrder, l.MoStartDate, l.Item, l.Description, l.Supplier, l.Customer, l.Buyer,
                    l.Type, l.Status, l.BuyStatus, l.ReqQty, l.QtyShort, l.PlannedDate, l.PoLine, l.ClosedDate,
-                   e.Category, e.Details, e.PlannersNotes, e.UpdatedBy, e.UpdatedUtc
+                   l.LeadTimeDays, e.Category, e.Details, e.PlannersNotes, e.UpdatedBy, e.UpdatedUtc
             {from}
             WHERE {filter}
             ORDER BY {order}
@@ -372,6 +372,7 @@ public sealed class WorkbenchStore(string databasePath, int busyTimeoutSeconds =
         public string? PlannedDate { get; set; }
         public string? PoLine { get; set; }
         public string? ClosedDate { get; set; }
+        public long? LeadTimeDays { get; set; }
         public string? Category { get; set; }
         public string? Details { get; set; }
         public string? PlannersNotes { get; set; }
@@ -382,7 +383,8 @@ public sealed class WorkbenchStore(string databasePath, int busyTimeoutSeconds =
             LineKey, MoOrder, ParseDay(MoStartDate), Item, Description, Supplier, Customer, Buyer, Type, Status, BuyStatus,
             ReqQty is null ? null : (decimal)ReqQty, QtyShort is null ? null : (decimal)QtyShort,
             ParseDay(PlannedDate), PoLine, ParseDay(ClosedDate),
-            new LineEntryRecord(Category, Details, PlannersNotes, UpdatedBy, UpdatedUtc));
+            new LineEntryRecord(Category, Details, PlannersNotes, UpdatedBy, UpdatedUtc),
+            LeadTimeDays is null ? null : (int)LeadTimeDays);
 
         private static DateOnly? ParseDay(string? text) =>
             text is null ? null : DateOnly.ParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture);
@@ -600,6 +602,23 @@ public sealed class WorkbenchStore(string databasePath, int busyTimeoutSeconds =
     }
 
     private sealed record AppliedFileRow(string FileName, string FileWrittenAt);
+
+    /// <summary>
+    /// The PO lines on the division's open lines, whoever's they are: POs MSP already allocated, so not "raised since the
+    /// file". Values not in the PO.line.sub form are left out.
+    /// </summary>
+    public IReadOnlySet<PoLineRef> PoLinesOnOpenLines(string division)
+    {
+        using var connection = Open();
+        var values = connection.Query<string>(
+            "SELECT DISTINCT PoLine FROM Line WHERE Division = @division AND ClosedDate IS NULL AND PoLine IS NOT NULL;",
+            new { division });
+        var lines = new HashSet<PoLineRef>();
+        foreach (var value in values)
+            if (PoLineRef.TryParse(value, out var reference))
+                lines.Add(reference);
+        return lines;
+    }
 
     /// <summary>Records a sync that didn't change any line (skipped or failed).</summary>
     public void RecordRun(SyncRunResult result, DateTime fileWrittenAt, DateOnly runDate, DateTime startedUtc, DateTime finishedUtc)

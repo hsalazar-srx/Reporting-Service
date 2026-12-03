@@ -87,7 +87,7 @@ public sealed class WorkbenchEntriesController(
 
         var (page, pageSize) = ListPaging.Reported(query.All, query.EffectivePage, query.EffectivePageSize, result.Total);
         return Ok(new RowsResponse(result.Rows.Select(ToDto).ToList(), result.Total, page, pageSize,
-            result.LiveAvailable, HttpContext.TraceIdentifier, MspFileOf(request.Division.Trim())));
+            result.LiveAvailable, HttpContext.TraceIdentifier, MspFileOf(request.Division.Trim()), result.NewPosChecked));
     }
 
     /// <summary>
@@ -209,7 +209,7 @@ public sealed class WorkbenchEntriesController(
             result.Cards.ToDictionary(c => ToCamel(c.Key.ToString()), c => c.Value),
             result.Backlog.Select(b => new BuyerBacklogDto(
                 b.Buyer, b.OpenLines, b.NoPo, b.OverdueToOrder, b.Ng, b.AwaitingConfirmation, b.NotUpdated)).ToList(),
-            result.LiveAvailable, HttpContext.TraceIdentifier, MspFileOf(request.Division.Trim())));
+            result.LiveAvailable, HttpContext.TraceIdentifier, MspFileOf(request.Division.Trim()), result.NewPosChecked));
     }
 
     /// <summary>The MSP file the division's lines come from, so the page can say how old the daily columns are.</summary>
@@ -309,7 +309,9 @@ public sealed class WorkbenchEntriesController(
             row.PoAction is { } action
                 ? new MspRowPoActionDto(action.Action.ActionCode, PoActionMenu.NameOf(action.Action.ActionCode),
                     action.Action.NewRequiredDate, action.Action.ReportAm, action.OtherMrpEntries)
-                : null);
+                : null,
+            row.RaisedSinceFile is { } raised ? new RaisedPoDto(raised.Ref.ToString(), raised.Status, raised.Entered) : null,
+            row.PoCancelled);
     }
 
     private static LineEntryDto ToDto(LineEntryRecord? entry) =>

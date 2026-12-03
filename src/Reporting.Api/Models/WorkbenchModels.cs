@@ -128,7 +128,16 @@ public sealed record WorkbenchRowDto(
     LineEntryDto Entry,
     LiveDto Live,
     string? OkNg,
-    MspRowPoActionDto? PoAction = null);
+    MspRowPoActionDto? PoAction = null,
+    RaisedPoDto? PoRaisedSinceFile = null,
+    bool PoCancelled = false);
+
+/// <summary>
+/// A PO raised for the line's item since the MSP file was written (the line had no PO, or its PO is now cancelled).
+/// MSP matches POs to MOs by item, so this says a PO exists for the item, not that it covers this MO. Entered is the
+/// server's local time, with no offset, as <see cref="MspFileDto.WrittenAt"/>.
+/// </summary>
+public sealed record RaisedPoDto(string PoLine, string? Status, DateTime Entered);
 
 /// <summary>
 /// The MSP file the lines come from (the division's last applied sync). WrittenAt is the file's write time in the
@@ -140,11 +149,12 @@ public sealed record MspFileDto(string FileName, DateTime WrittenAt);
 /// <summary>
 /// A page of rows. Total counts the rows matching across all pages (after the OK/NG filter, if one was given).
 /// LiveAvailable is false when MOVEX could not be read; with an OK/NG filter there are then no rows.
-/// MspFile is null when the division has never synced.
+/// MspFile is null when the division has never synced. NewPosChecked is false when POs raised since the file could not
+/// be looked for; No PO and Overdue to order are then the file's view.
 /// </summary>
 public sealed record RowsResponse(
     IReadOnlyList<WorkbenchRowDto> Rows, int Total, int Page, int PageSize, bool LiveAvailable, string CorrelationId,
-    MspFileDto? MspFile = null);
+    MspFileDto? MspFile = null, bool NewPosChecked = false);
 
 /// <summary>Query string of GET api/v1/supplychain/workbench/summary.</summary>
 public sealed class SummaryRequest
@@ -175,7 +185,8 @@ public sealed record SummaryResponse(
     IReadOnlyList<BuyerBacklogDto> Backlog,
     bool LiveAvailable,
     string CorrelationId,
-    MspFileDto? MspFile = null);
+    MspFileDto? MspFile = null,
+    bool NewPosChecked = false);
 
 /// <summary>Query string of GET api/v1/supplychain/workbench/trend.</summary>
 public sealed class TrendRequest

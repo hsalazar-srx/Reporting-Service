@@ -237,6 +237,35 @@
   - Live corrections on top of the file: a PO raised since the file (status 15–74); a PO cancelled during the day.
     Status 99 is buyer-confirmed as cancelled on 2026-12-03, and UAT found a line linked to such a PO that could show OK.
   - Status-15 POs on screen as "Not yet sent".
-  - Recorded in docs 01, 02 and 04.
+  - Recorded in docs 01, 02 and 04. Built the same day; see the next entry.
 - **Consequences:** buyers who filtered or pivoted on the download's "Status" column see it renamed.
 - **Reversibility:** Yes. The response field is additive and the labels are text.
+
+## 2026-12-03: The Workbench corrects the morning file for POs raised, cancelled or not yet sent
+
+- **Date:** 3 December 2026
+- **Context:** the follow-up of the previous entry. In UAT, MO 9122798 was linked by the morning file to a PO cancelled
+  later that day; the line stayed out of No PO and could show OK from the cancelled line's old confirmed date. A PO a
+  buyer raises during the day stays "No purchase order" until the next file. A released PO not yet sent (status 15) was
+  in no list.
+- **Decision:**
+  - `SupplyChainRules:CancelledStatuses` (["99"]): a cancelled PO line has no ETA, is NG whatever its Category, and
+    counts in No PO (Hector: the buyer's next step is the same, raise a PO). Overdue to order tests it with today plus
+    the line's lead time in weekdays, as MSP does for a no-PO line.
+  - A No PO line (or one whose PO is cancelled) shows the first PO raised for its item in the division since the file
+    was written (`MPHEAD.IARGDT` + `IARGTM`), unless that PO line is on a stored line. The line then leaves No PO and
+    Overdue to order. Matching by item is no looser than MSP's own matching (`dbmovex.php:1244`).
+  - The open PO lines read (`PoActionQueries.Open`) takes status 15–74, with status 15 as `NOT_SENT` ahead of every rule
+    of the report. The portal's supplier report download leaves those lines out, so it stays the report's 20–74.
+  - The PO-raised check reuses that read (cached 60 s) rather than a new query. When it cannot be read, the responses say
+    `newPosChecked: false` and the two cards are the file's view.
+- **Alternatives rejected:**
+  - A separate "Cancelled PO" card: the buyer's action is the same as for No PO (Hector).
+  - Matching by MO's warehouse: the stored line has no warehouse, and MSP does not match by warehouse either.
+  - A new DB2 query for POs raised today: the open PO lines read already joins `MPHEAD` and is cached for the division.
+- **Consequences:** No PO and Overdue to order now change during the day, so they lose the ◷ daily mark. One PO raised
+  for an item takes every No PO line of that item out of the card until the next file says which MO it covers. The
+  summary now reads the open PO lines too (one cached read per division). The daily trend is still written straight
+  after the morning sync.
+- **Assumption:** the AS/400 entry time and the MSP file time are both Melbourne local time.
+- **Reversibility:** Yes. Empty `CancelledStatuses` turns the first off; the rest is additive response fields.

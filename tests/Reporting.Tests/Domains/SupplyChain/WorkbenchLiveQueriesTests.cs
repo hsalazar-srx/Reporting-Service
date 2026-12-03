@@ -66,7 +66,8 @@ public sealed class WorkbenchLiveQueriesTests
     {
         var query = PoActionQueries.Open("MVXCDTA", 100, "D");
 
-        query.Sql.Should().Contain("L.IBPUSL >= '20' AND L.IBPUSL <= '74'");
+        // The report's range is 20-74; 15 is added so a released PO not yet sent is not invisible (2026-12-03).
+        query.Sql.Should().Contain("L.IBPUSL >= '15' AND L.IBPUSL <= '74'");
         query.Sql.Should().Contain("L.IBORQA - L.IBRVQA > 0");
         query.Sql.Should().Contain("H.IAFACI <> 'P'");
         query.Sql.Should().Contain("H.IAORTY NOT IN ('040', 'H40')");
@@ -76,12 +77,25 @@ public sealed class WorkbenchLiveQueriesTests
     }
 
     [Fact]
-    public void OpenPoActions_ReturnTheSupplierName_LastSoNoOtherColumnMoves()
+    public void OpenPoActions_ALineNotYetSent_GetsNoActionOfTheReport()
+    {
+        // Status 15 (released, not printed or sent) has no rule in the report: without this branch it would be
+        // "Please confirm order", asking the supplier to confirm a PO they have not received.
+        var sql = PoActionQueries.Open("MVXCDTA", 100, "D").Sql;
+
+        var notSent = System.Text.RegularExpressions.Regex.Match(sql, $@"WHEN IBPUSL < '20'\s+THEN '{PoActionCode.NotSent}'");
+        notSent.Success.Should().BeTrue();
+        notSent.Index.Should().BeLessThan(sql.IndexOf($"'{PoActionCode.Cancel}'", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void OpenPoActions_ReturnTheSupplierName_ThenThePoEntryDateAndTime_LastSoNoOtherColumnMoves()
     {
         var sql = PoActionQueries.Open("MVXCDTA", 100, "D").Sql;
 
         sql.Should().Contain("S.IDSUNM AS SUNM");
-        sql.TrimEnd().Should().MatchRegex(@"TRIM\(SUNM\)\s+FROM WD$");
+        sql.Should().Contain("H.IARGDT").And.Contain("H.IARGTM");   // MPHEAD entry date and time (vault MPHEAD note)
+        sql.TrimEnd().Should().MatchRegex(@"TRIM\(SUNM\),\s+COALESCE\(RGDT, 0\), COALESCE\(RGTM, 0\)\s+FROM WD$");
     }
 
     [Fact]
@@ -109,10 +123,11 @@ public sealed class WorkbenchLiveQueriesTests
         var sql = PoActionQueries.Open("MVXCDTA", 100, "D").Sql;
 
         // The view's CASE (06-find-email-recipient.rpt.txt:28-41), first match wins; its two GETDATE() branches
-        // can never fire and are left out.
+        // can never fire and are left out. Ahead of them, outside the report: status 15, not yet sent (2026-12-03).
         var branches = System.Text.RegularExpressions.Regex.Matches(sql, @"THEN '([A-Z_]+)'")
             .Select(m => m.Groups[1].Value).Where(PoActionCode.IsKnown).ToList();
         branches.Should().Equal(
+            PoActionCode.NotSent,
             PoActionCode.Cancel, PoActionCode.Confirm, PoActionCode.NoAction, PoActionCode.Defer,
             PoActionCode.BringForward, PoActionCode.NoAction);
         sql.Should().Contain($"ELSE '{PoActionCode.NoteNoAction}'");

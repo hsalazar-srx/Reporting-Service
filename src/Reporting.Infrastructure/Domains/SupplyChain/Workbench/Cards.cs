@@ -46,6 +46,13 @@ public sealed record CardContext(DateOnly Today, DateTime NowUtc, IOkNgPolicy Po
 ///    MO's material due date (MSP.php:282); the same test on a no-PO line is "overdue to order": Planned Date
 ///    after MO Start. Using MSP's own Planned Date avoids re-doing the weekday arithmetic.
 /// Not from MSP: the 7-day window of Not updated (mockup v4, to confirm with Ruwani and Kar Mei).
+///
+/// Corrected during the day (2026-12-03), so No PO and Overdue to order are partly live:
+///  - a line with a PO raised for its item since the file (<see cref="WorkbenchRow.RaisedSinceFile"/>) leaves both;
+///  - a line whose PO is cancelled in MOVEX (<see cref="WorkbenchRow.PoCancelled"/>) joins No PO (Hector, 2026-12-03:
+///    the buyer's next step is the same, raise a PO). Its Planned Date in the file is the cancelled PO's, so Overdue to
+///    order works out MSP's no-PO date itself: today plus the line's lead time in weekdays.
+/// When MOVEX cannot be read neither correction is made, and the cards are the file's view.
 /// </summary>
 public static class Cards
 {
@@ -69,8 +76,8 @@ public static class Cards
 
         return card switch
         {
-            Card.NoPo => IsNoPo(line),
-            Card.OverdueToOrder => IsNoPo(line) && ArrivesAfterMoStarts(line),
+            Card.NoPo => IsNoPo(row),
+            Card.OverdueToOrder => IsNoPo(row) && ArrivesAfterMoStarts(row, context.Today),
             Card.Ng => row.OkNg == OkNg.Ng,
             Card.AwaitingConfirmation => row.Live == LiveData.Found && context.Policy.IsAwaitingConfirmation(row.PoStatus),
             Card.NotUpdated => IsNotUpdated(line.Entry.UpdatedUtc, context.NowUtc),
@@ -78,9 +85,32 @@ public static class Cards
         };
     }
 
-    private static bool IsNoPo(WorkbenchLine line) => IsNoPoBuyStatus(line.BuyStatus);
+    private static bool IsNoPo(WorkbenchRow row) =>
+        row.RaisedSinceFile is null && (row.PoCancelled || IsNoPoBuyStatus(row.Line.BuyStatus));
 
-    private static bool ArrivesAfterMoStarts(WorkbenchLine line) => ArrivesAfterMoStarts(line.PlannedDate, line.MoStartDate);
+    private static bool ArrivesAfterMoStarts(WorkbenchRow row, DateOnly today)
+    {
+        var line = row.Line;
+        var arrives = row.PoCancelled
+            ? line.LeadTimeDays is { } days ? AddWeekdays(today, days) : (DateOnly?)null
+            : line.PlannedDate;
+        return ArrivesAfterMoStarts(arrives, line.MoStartDate);
+    }
+
+    /// <summary>
+    /// The day <paramref name="days"/> weekdays after <paramref name="from"/>, Saturdays and Sundays skipped and public
+    /// holidays not: MSP's own <c>strtotime("+N weekdays")</c> (MSP.php:326).
+    /// </summary>
+    public static DateOnly AddWeekdays(DateOnly from, int days)
+    {
+        var day = from;
+        while (days > 0)
+        {
+            day = day.AddDays(1);
+            if (day.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday)) days--;
+        }
+        return day;
+    }
 
     /// <summary>
     /// Whether MSP's Buy Status says the line has no purchase order. The one definition: the live cards and the
