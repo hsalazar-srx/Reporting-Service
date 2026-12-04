@@ -100,7 +100,9 @@ Every item records which builds it was seen on (SM-Portal decision 008):
 - **the portal,** from SM-Portal's `GET /version`;
 - **this service,** from `version` in `GET /api/v1/health` (`BuildVersion.cs`).
 
-The .NET SDK stamps each assembly with `1.0.0+<commit>`, and `BuildVersion` shortens the commit to 7 characters. So a
+The .NET SDK stamps each assembly with `<release>+<commit>`, and `BuildVersion` shortens the commit to 7 characters.
+The release number is set in `Directory.Build.props` once per release; see
+[release-versioning.md](../runbooks/release-versioning.md). So a
 report says what it was seen on, and a portal and a service deployed from different commits show up side by side.
 
 ## Deploying

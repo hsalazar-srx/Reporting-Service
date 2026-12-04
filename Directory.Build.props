@@ -1,0 +1,11 @@
+<Project>
+  <!--
+    The release number of Reporting-Service, for every .NET project in this repo. The .NET SDK stamps it, plus the git
+    commit, as the informational version that GET /api/v1/health reports ("1.0.0+a5416b9", BuildVersion.cs).
+
+    Change it only when cutting a release. Procedure: docs/runbooks/release-versioning.md.
+  -->
+  <PropertyGroup>
+    <Version>1.0.0</Version>
+  </PropertyGroup>
+</Project>
