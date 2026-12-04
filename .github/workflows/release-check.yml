@@ -1,0 +1,24 @@
+# Checks each pull request's release number and changelog with the script used before a UAT build:
+# the number only goes up and is never reused, and shipped code comes with a changelog line.
+# Procedure: docs/runbooks/release-versioning.md.
+name: Release check
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  release-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the base branch and the tags, to compare with
+
+      - name: Release number and changelog
+        shell: pwsh
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: ./scripts/Release.ps1 check -PullRequest -Base "origin/$env:BASE_REF"

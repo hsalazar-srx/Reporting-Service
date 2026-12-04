@@ -1,7 +1,8 @@
 # Changelog
 
-What each Reporting-Service release brings, newest first. The release number is in `Directory.Build.props`; how to
-cut a release: `docs/runbooks/release-versioning.md`.
+What each Reporting-Service release brings, newest first. Add a line under **Unreleased** with each change;
+`scripts/Release.ps1 prepare` files them under the release number when one is cut
+(`docs/runbooks/release-versioning.md`).
 
 Each release lists **One-way** changes (an older build refuses the result) and **new settings** the deploy needs,
 when they apply.

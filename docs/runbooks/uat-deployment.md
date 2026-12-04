@@ -140,13 +140,20 @@ When `ASPNETCORE_ENVIRONMENT=UAT` is active, `appsettings.UAT.json` is merged on
 
 ## Section 4: Build and Publish
 
-**Before publishing, set the release number** in `Directory.Build.props`, update `CHANGELOG.md`, and commit. Then
-publish from a clean tree (`git status` shows nothing to commit). The number is stamped at build time, so it cannot be
-changed after the deploy. See [release-versioning.md](release-versioning.md), steps 1–6.
+**Publish with the release script.** The number is stamped at build time, so it cannot be changed after the deploy.
+The script:
+- asks for a release number when the build needs one, and refuses uncommitted work;
+- publishes to `publish/`;
+- checks the stamp;
+- tags the commit locally.
+
+See [release-versioning.md](release-versioning.md).
 
 ```powershell
 # From project root on developer machine
-dotnet publish src/Reporting.Api -c Release -o publish/
+.\scripts\Release.ps1 publish
+# By hand, if the script can't run (set the number first, from a clean tree):
+# dotnet publish src/Reporting.Api -c Release -o publish/
 ```
 
 **Verify the publish output contains:**
@@ -993,7 +1000,7 @@ Complete before marking UAT deployment as done.
 | Agent | Responsibility in This Deployment | Sign-Off |
 |---|---|---|
 | **developer-dotnet** | Build clean (zero warnings), `web.config` ASPNETCORE_ENVIRONMENT=UAT verified, `appsettings.UAT.json` present in publish output | [ ] |
-| **developer-dotnet** | `/api/v1/health` `version` is the release number and commit you meant to deploy; the commit is tagged `v<number>` and the tag pushed ([release-versioning.md](release-versioning.md) steps 7–8) | [ ] |
+| **developer-dotnet** | `/api/v1/health` `version` is the release number and commit you meant to deploy; `.\scripts\Release.ps1 confirm` passed and pushed the tag `v<number>` ([release-versioning.md](release-versioning.md)) | [ ] |
 | **validator-iis-deploy** | App pool No Managed Code + idle timeout=0, only one pool assigned to `/reporting`, CONTENTROOT present, smoke tests Steps 1–5 passed | [ ] |
 | **validator-iis-deploy** | `ReportingService-ExchangeRateSync` scheduled task registered, `State=Ready`, forced run returned `LastTaskResult=0` (Section 7b) | [ ] |
 | **developer-integration** | `/api/v1/health/data-sources` shows both IBM i DB2 and SQL Server DW healthy | [ ] |
