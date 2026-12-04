@@ -8,13 +8,15 @@ This folder documents every feature of the module, built and planned. One docume
 
 | # | Feature | Status | Document |
 |---|---|---|---|
-| 1 | Workbench: MSP lines, cards, OK/NG, edits | Built, in `master` (UAT set-up: runbook 7c) | [01-workbench-msp-lines.md](01-workbench-msp-lines.md) |
+| 1 | Workbench: MSP lines, cards, OK/NG, edits | Built, in `master` (UAT set-up: runbook 7c). MSP file freshness and daily marks built 2026-12-03 (branch); live corrections (PO raised since the file, cancelled PO, PO not yet sent) built 2026-12-03 (stacked branch) | [01-workbench-msp-lines.md](01-workbench-msp-lines.md) |
 | 2 | Dashboard: backlog per buyer, trend, trend backfill, MSP range marker | Built, in `master` | [02-dashboard.md](02-dashboard.md) |
 | 3 | PPW planned buys | Verified against MOVEX 2026-11-18; built 2026-11-24/25 (branches) | [03-ppw-planned-buys.md](03-ppw-planned-buys.md) |
 | 4 | Open PO actions (the weekly supplier action report) | Port verified line for line 2026-11-19; built 2026-11-24/25 (branches) | [04-open-po-actions.md](04-open-po-actions.md) |
 | 5 | Reports and Categories tabs | R1 built; tabs not built (slice 6) | [05-reports-and-categories.md](05-reports-and-categories.md) |
 | 6 | Supplier replies and MOVEX updates | Idea; needs decisions | [06-supplier-replies.md](06-supplier-replies.md) |
 | 7 | Spreadsheet-style lists; the shared columns and the Category menu per list | Built 2026-11-25 (branches) | [07-spreadsheet-lists-and-shared-columns.md](07-spreadsheet-lists-and-shared-columns.md) |
+| 8 | Feedback and bugs: a form in the module, a list with a status per item (also the UAT channel) | Built 2026-12-04 (branch) | [08-feedback.md](08-feedback.md) |
+| 9 | Two tabs: Open PO actions folded into MSP lines, PO-only rows, notes carried to MSP lines | Reporting-Service built 2026-12-04 (branch) | [09-two-tabs.md](09-two-tabs.md) |
 
 ---
 
@@ -43,7 +45,8 @@ store, with a history of every change. MOVEX is read-only from this module today
 | PPW planned buy (planned) | MOVEX `MPOPLP`, live | warehouse + item | On page load |
 | Open PO action (planned) | MOVEX `MPLINE` / `MPHEAD` / `MITPLO` / `CSYCAL`, live | PO.line.sub | On page load |
 
-An Open PO action whose PO line is already on an MSP row is shown on that row.
+An Open PO action whose PO line is already on an MSP row is shown on that row. Since 2026-12-04 the others are
+"PO only" rows in the MSP lines tab ([09](09-two-tabs.md)).
 
 ---
 
@@ -75,7 +78,7 @@ flowchart LR
     end
     subgraph Portal["SM-Portal"]
         PROXY["/supply-chain/* proxy<br/>role from AD, edit audit"]
-        UI["Workbench · Dashboard ·<br/>Reports · Categories"]
+        UI["Workbench · Dashboard ·<br/>Reports · Categories · Feedback"]
     end
     OUT --> SYNC
     MPLINE --> LIVE
@@ -92,11 +95,11 @@ flowchart LR
 | What | Where |
 |---|---|
 | Domain code | `src/Reporting.Infrastructure/Domains/SupplyChain/` (`MspOutput/`, `Workbench/`, R1 fetcher) |
-| API | `src/Reporting.Api/Controllers/WorkbenchController.cs` (sync, backfill), `WorkbenchEntriesController.cs` (rows, summary, trend, categories, entry), `WorkbenchLiveRowsController.cs` (planned-buys, po-actions) |
+| API | `src/Reporting.Api/Controllers/WorkbenchController.cs` (sync, backfill), `WorkbenchEntriesController.cs` (rows, summary, trend, categories, entry), `WorkbenchLiveRowsController.cs` (planned-buys, po-actions), `WorkbenchFeedbackController.cs` (feedback) |
 | Configuration | `appsettings.json` sections `WorkbenchSync`, `SupplyChainRules`, `WorkbenchLiveRead`, `PlannedBuys` (long-window customers only in the deployed file), `RateLimiting:WorkbenchPermitLimit` |
-| Data file | SQLite at `WorkbenchSync:DatabasePath`, schema 2 since 2026-11-25; upgraded on start, older builds refuse it ([07](07-spreadsheet-lists-and-shared-columns.md)) |
-| UAT set-up | [runbooks/uat-deployment.md](../runbooks/uat-deployment.md) sections 7c (MSP lines, sync) and 7d (PPW, Open PO, schema 2); troubleshooting in [runbooks/TROUBLESHOOTING.md](../runbooks/TROUBLESHOOTING.md) |
-| Decisions | [ai/evidence/decision-log.md](../../ai/evidence/decision-log.md) (2026-11-09 rename, 2026-11-19 consolidation, 2026-11-25 spreadsheet lists and per-list menu) |
+| Data file | SQLite at `WorkbenchSync:DatabasePath`, schema 2 since 2026-11-25 ([07](07-spreadsheet-lists-and-shared-columns.md)), schema 3 (Feedback table) from the feedback build ([08](08-feedback.md)); upgraded on start, older builds refuse it |
+| UAT set-up | [runbooks/uat-deployment.md](../runbooks/uat-deployment.md) sections 7c (MSP lines, sync), 7d (PPW, Open PO, schema 2), 7e (live corrections) and 7f (feedback, schema 3); troubleshooting in [runbooks/TROUBLESHOOTING.md](../runbooks/TROUBLESHOOTING.md) |
+| Decisions | [ai/evidence/decision-log.md](../../ai/evidence/decision-log.md) (2026-11-09 rename, 2026-11-19 consolidation, 2026-11-25 spreadsheet lists and per-list menu, 2026-12-03 MSP file freshness, 2026-12-03 live corrections to the file, 2026-12-04 feedback in the module, 2026-12-04 two tabs) |
 | Portal | SM-Portal `src/Controllers/SupplyChainController.cs`, `src/Services/SupplyChainAccess.cs`, `frontend/src/components/supply-chain/` |
 | Verification queries (local, not in a repo) | `C:\Projects\MSP\context\DBSRV-discovery\07`, `12`, `13`, `14` `*.sql` |
 | Knowledge vault | design notes `reviews/2026-11-03-supply-chain-buyer-view-design-note.md`, `reviews/2026-11-19-supply-chain-workbench-adds-ppw-planned-buys-and-open-po-actions-design-note.md`; project `projects/purchasing-process-improvements.md` |

@@ -16,10 +16,27 @@ public sealed class OkNgPolicyTests
     {
         OkCategory = "Received",
         NoEtaStatuses = ["20"],
+        CancelledStatuses = ["99"],
         ManagerOnlyBuyerCodes = ["PRGMGRD01", "PRGMGRL01"],
     };
 
     private static readonly OkNgPolicy Policy = new(Rules());
+
+    // ---- Cancelled PO lines (status 99 = cancelled order, a buyer to Hector, 2026-12-03) ------------
+
+    [Theory]
+    [InlineData("99", true)]
+    [InlineData(" 99", true)]
+    [InlineData("85", false)]
+    [InlineData("35", false)]
+    [InlineData(null, false)]
+    public void Cancelled_IsAPoLineAtACancelledStatus(string? status, bool expected) =>
+        Policy.IsCancelled(status).Should().Be(expected);
+
+    [Fact]
+    public void ACancelledLine_HasNoEta_EvenWithTheConfirmedDateItHadBefore() =>
+        // The disproved assumption: a line cancelled during the day kept showing OK from its old confirmed date.
+        Policy.EtaFor("99", 20261110).Should().BeNull();
 
     [Fact]
     public void ReceivedCategory_IsOk_EvenWithoutEta() =>
@@ -130,6 +147,7 @@ public sealed class OkNgPolicyTests
 
         rules.Validated().OkCategory.Should().Be("Received");
         rules.NoEtaStatuses.Should().Equal("20");
+        rules.CancelledStatuses.Should().Equal("99");
         rules.ManagerOnlyBuyerCodes.Should().Equal("PRGMGRD01", "PRGMGRL01");
     }
 

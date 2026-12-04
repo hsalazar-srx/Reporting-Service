@@ -120,7 +120,16 @@ public static class WorkbenchLiveMapping
         RequestedDate: Day(r, 10), ConfirmedDate: Day(r, 11), NewRequiredDate: Day(r, 12), DevConfirmDate: Day(r, 13),
         Buyer: Text(r, 14), Supplier: Text(r, 15), Facility: Text(r, 16) ?? string.Empty,
         WorkingDays: Whole(r, 17) is { } days ? (int)days : null, ActionCode: Text(r, 18) ?? PoActionCode.NoteNoAction,
-        ReportAm: Text(r, 19), MrpActionMessage: Text(r, 20), SupplierName: Text(r, 21));
+        ReportAm: Text(r, 19), MrpActionMessage: Text(r, 20), SupplierName: Text(r, 21),
+        Entered: Moment(r, 22, 23));
+
+    /// <summary>A YYYYMMDD date and an HHMMSS time as one moment; null when either is not a real date or time.</summary>
+    private static DateTime? Moment(IDataRecord r, int date, int time) =>
+        Day(r, date) is { } day && Whole(r, time) is { } hhmmss &&
+        TimeOnly.TryParseExact(hhmmss.ToString("D6", CultureInfo.InvariantCulture), "HHmmss", CultureInfo.InvariantCulture,
+            DateTimeStyles.None, out var at)
+            ? day.ToDateTime(at)
+            : null;
 
     private static string? Text(IDataRecord r, int i)
     {

@@ -51,7 +51,12 @@ supplier's report always agree. Port: `MSP/context/DBSRV-discovery/14-opo-action
 
 `MPLINE` joined to `MPHEAD`, `CIDMAS` (supplier) and `MITBAL` (buyer = `MBBUYE`):
 
-- lowest status `IBPUSL` 20–74;
+- lowest status `IBPUSL` 15–74. The report itself lists 20–74, so a PO released but not yet printed or sent (status 15,
+  MSP's "Order not printed") was not listed until B2B sent it. Found in UAT on 2026-12-03 (vault Buy status note, "B2B
+  gap"); whether B2B moves 15 → 20 quickly and every time is unverified. Since 2026-12-03 status 15 lines are read with
+  their own code `NOT_SENT` ("Not yet sent"), ahead of every rule of the report, so no action is guessed for them (the
+  report's rules would have said "Please confirm order"). The portal's supplier report download leaves them out, so
+  the sheet stays the report's 20–74 lines. Lines at 20–74 get exactly the action they had before;
 - not fully received: `IBORQA - IBRVQA > 0`;
 - facility `IAFACI <> 'P'`; order type `IAORTY` not `040` or `H40`.
 
@@ -128,10 +133,12 @@ L 2,653 (872 Deferred).
 
 ## Rows in the Workbench
 
-- Key: `PO|<po>.<line>.<sub>`.
-- When the PO line is already on an MSP row, the action shows on that row; otherwise the PO line is a row of its own.
-- Type filter value: Open PO actions. Download in the action report's layout.
-- Notes and details: a store table keyed by PO line, like `LineEntry`, with the same history.
+Since 2026-12-04 these lines have no tab of their own; see [09](09-two-tabs.md).
+- When the PO line is on an MSP line, the action shows on that line.
+- Otherwise it is a "PO only" row in the MSP lines tab, key `PO|<po>.<line>.<sub>`.
+- Notes are kept per key in `LineEntry`, with the same history. A `PO|` note is carried onto the MSP line once the
+  file links the PO line to an MO.
+- The report's layout is downloaded from the MSP lines tab.
 
 ## Build outline (tests first)
 

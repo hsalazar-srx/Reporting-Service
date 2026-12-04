@@ -252,6 +252,139 @@ public sealed class WorkbenchRowsControllerTests : LineEntryTestBase
         error.Message.Should().Contain("card").And.Contain("noPo").And.Contain("overdueToOrder");
     }
 
+    // ---- which MSP file the lines come from --------------------------------------------------
+
+    [Fact]
+    public async Task Rows_AndSummary_SayWhichMspFileTheLinesComeFrom()
+    {
+        var expected = new MspFileDto("MSP-20261109.xlsx", new DateTime(2026, 11, 9, 5, 50, 0));
+
+        var rows = Body<RowsResponse>(await Controller(role: "manager", user: @"SRXGLOBAL\amanager").Rows(Req()), 200);
+        var summary = Body<SummaryResponse>(await Controller(role: "manager", user: @"SRXGLOBAL\amanager").Summary(SummaryReq()), 200);
+
+        rows.MspFile.Should().Be(expected);
+        summary.MspFile.Should().Be(expected);
+    }
+
+    // ---- corrections to the file: PO cancelled, PO raised since the file (2026-12-03) --------
+
+    private sealed class FixedActions(params PoAction[] actions) : IPoActionSource
+    {
+        public Task<IReadOnlyList<PoAction>> GetAsync(string? company, string division, bool refresh = false,
+            CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<PoAction>>(actions);
+    }
+
+    [Fact]
+    public async Task Rows_SayWhenAPoWasCancelledInMovex_OrRaisedSinceTheFile()
+    {
+        Store.ApplySnapshot(LiveDivision, "MSP-20261110.xlsx", new DateTime(2026, 11, 10, 5, 50, 0), new DateOnly(2026, 11, 10),
+        [
+            WorkbenchStoreTests.Header(Mo),
+            WorkbenchStoreTests.Component(Mo, "ITEM1", "5308890.1.1", "Unconfirmed PO") with { Buyer = OwnBuyer },
+            WorkbenchStoreTests.Component(Mo, "ITEM3") with { Buyer = OwnBuyer },
+        ], Now, Now.AddMinutes(1));
+        PoLineRef.TryParse("5308890.1.1", out var cancelled).Should().BeTrue();
+        _movex.Data[cancelled] = new LivePoLine(cancelled, "99", "99", 20261127, 20261103);
+        var raised = PoActionTestData.Action("5311696", 1, 0, item: "ITEM3", status: "15", code: PoActionCode.NotSent,
+            entered: new DateTime(2026, 11, 10, 10, 30, 0));
+        var rows = new WorkbenchRowsService(Store, _movex, new OkNgPolicy(OkNgPolicyTests.Rules()), "100",
+            NullLogger<WorkbenchRowsService>.Instance,
+            poActions: new PoActionsService(Store, new FixedActions(raised), "100", NullLogger<PoActionsService>.Instance));
+        var controller = new WorkbenchEntriesController(Store, Service(), rows, new WorkbenchSummaryService(rows), Counts(rows))
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() },
+        };
+        controller.HttpContext.Request.Headers[SupplyChainCaller.UserHeader] = @"SRXGLOBAL\amanager";
+        controller.HttpContext.Request.Headers[SupplyChainCaller.RoleHeader] = "manager";
+
+        var body = Body<RowsResponse>(await controller.Rows(Req(LiveDivision)), 200);
+        var summary = Body<SummaryResponse>(await controller.Summary(SummaryReq(LiveDivision)), 200);
+
+        var item1 = body.Rows.Single(r => r.Item == "ITEM1");
+        item1.PoCancelled.Should().BeTrue();
+        item1.OkNg.Should().Be("NG");
+        item1.PoRaisedSinceFile.Should().BeNull();
+        body.Rows.Single(r => r.Item == "ITEM3").PoRaisedSinceFile.Should()
+            .Be(new RaisedPoDto("5311696.1.0", "15", new DateTime(2026, 11, 10, 10, 30, 0)));
+        body.NewPosChecked.Should().BeTrue();
+        summary.NewPosChecked.Should().BeTrue();
+    }
+
+    // ---- two tabs: PO-only rows, and the supplier report's columns on MSP rows (2026-12-04) ----
+
+    private WorkbenchEntriesController ManagerWithActions(params PoAction[] actions)
+    {
+        var rows = new WorkbenchRowsService(Store, _movex, new OkNgPolicy(OkNgPolicyTests.Rules()), "100",
+            NullLogger<WorkbenchRowsService>.Instance,
+            poActions: new PoActionsService(Store, new FixedActions(actions), "100", NullLogger<PoActionsService>.Instance));
+        var controller = new WorkbenchEntriesController(Store, Service(), rows, new WorkbenchSummaryService(rows), Counts(rows))
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() },
+        };
+        controller.HttpContext.Request.Headers[SupplyChainCaller.UserHeader] = @"SRXGLOBAL\amanager";
+        controller.HttpContext.Request.Headers[SupplyChainCaller.RoleHeader] = "manager";
+        return controller;
+    }
+
+    [Fact]
+    public async Task Rows_IncludePoOnly_AddsTheOpenPoLinesOnNoMspLine_MarkedByKind()
+    {
+        var controller = ManagerWithActions(
+            PoActionTestData.Action("5308890", 1, 1, buyer: OwnBuyer, warehouse: "L01"),
+            PoActionTestData.Action("5309000", 1, 0, buyer: OwnBuyer, warehouse: "L01", item: "ITEM9"));
+
+        var without = Body<RowsResponse>(await controller.Rows(Req(LiveDivision, r => r.All = true)), 200);
+        var with = Body<RowsResponse>(await controller.Rows(Req(LiveDivision, r => { r.All = true; r.IncludePoOnly = true; })), 200);
+
+        without.Rows.Should().OnlyContain(r => r.Kind == "Msp");
+        without.PoOnlyIncluded.Should().BeFalse();
+        with.PoOnlyIncluded.Should().BeTrue();
+        var poOnly = with.Rows.Should().ContainSingle(r => r.Kind == "PoOnly").Subject;
+        poOnly.LineKey.Should().Be("PO|5309000.1.0");
+        poOnly.Item.Should().Be("ITEM9");
+        poOnly.OkNg.Should().BeNull();
+        poOnly.PoAction!.Action.Should().Be(PoActionCode.Defer);
+    }
+
+    [Fact]
+    public async Task Rows_ThePoActionCarriesTheSupplierReportsColumns_ForTheDownload()
+    {
+        var controller = ManagerWithActions(PoActionTestData.Action("5308890", 1, 1, buyer: OwnBuyer, warehouse: "L01"));
+
+        var body = Body<RowsResponse>(await controller.Rows(Req(LiveDivision, r => r.All = true)), 200);
+
+        var action = body.Rows.Single(r => r.Item == "ITEM1").PoAction!;
+        action.Warehouse.Should().Be("L01");
+        action.OrderQty.Should().Be(100m);
+        action.ReceivedQty.Should().Be(0m);
+        action.Status.Should().Be("35");
+        action.OrderSent.Should().Be(new DateOnly(2026, 10, 1));
+        action.RequestedDate.Should().Be(new DateOnly(2026, 12, 1));
+        action.ConfirmedDate.Should().Be(new DateOnly(2026, 12, 1));
+        action.Buyer.Should().Be(OwnBuyer);
+        action.Supplier.Should().Be("SUP01");
+        action.WorkingDays.Should().Be(10);
+        action.MrpActionMessage.Should().Be("B3");
+    }
+
+    [Fact]
+    public async Task Rows_WithoutTheOpenPoRead_SayTheNewPosWereNotChecked()
+    {
+        var body = Body<RowsResponse>(await Controller(role: "manager", user: @"SRXGLOBAL\amanager").Rows(Req(LiveDivision)), 200);
+
+        body.Rows.Should().NotBeEmpty();
+        body.NewPosChecked.Should().BeFalse();
+        body.Rows.Should().OnlyContain(r => !r.PoCancelled && r.PoRaisedSinceFile == null);
+    }
+
+    [Fact]
+    public async Task Rows_ForADivisionNeverSynced_HaveNoMspFile()
+    {
+        var result = await Controller(role: "manager", user: @"SRXGLOBAL\amanager").Rows(Req("X"));
+
+        Body<RowsResponse>(result, 200).MspFile.Should().BeNull();
+    }
+
     // ---- summary -----------------------------------------------------------------------------
 
     private static SummaryRequest SummaryReq(string division = Division, bool refresh = false) =>

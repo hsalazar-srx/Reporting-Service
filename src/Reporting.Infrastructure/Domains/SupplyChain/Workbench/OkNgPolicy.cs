@@ -24,6 +24,9 @@ public interface IOkNgPolicy
     /// ETA (20). The same list as <see cref="EtaFor"/>, so "no ETA yet" and "awaiting confirmation" cannot drift.
     /// </summary>
     bool IsAwaitingConfirmation(string? poLineStatus);
+
+    /// <summary>Whether a PO line is at a cancelled status (99). Such a line has no ETA and is always NG.</summary>
+    bool IsCancelled(string? poLineStatus);
 }
 
 /// <summary>
@@ -38,23 +41,29 @@ public interface IOkNgPolicy
 /// verified 2026-11-05). It is empty at the configured statuses (20), when MOVEX holds 0 or an
 /// invalid date, and when the line has no PO.
 ///
-/// Assumption, not yet checked: no status other than 20 needs special handling. The legacy MSP uses
-/// the confirmed date for status 35 and above and the requested date for status 20 only
-/// (<c>dbmovex.php:1211-1251</c>); statuses in between are not covered by purchasing's answer.
+/// The earlier assumption that no status other than 20 needs special handling was disproved on 2026-12-03: a
+/// line whose PO is cancelled (99) kept the old confirmed date and showed OK (MO 9122798). Cancelled statuses now
+/// carry no ETA, and the Workbench shows such a line as NG whatever its category (<see cref="WorkbenchRowsService"/>).
+/// Statuses between 20 and 35 are still not covered by purchasing's answer.
 /// </summary>
 public sealed class OkNgPolicy(SupplyChainRules rules) : IOkNgPolicy
 {
     private readonly string _okCategory = rules.Validated().OkCategory.Trim();
     private readonly HashSet<string> _noEtaStatuses =
         rules.NoEtaStatuses.Select(s => s.Trim()).ToHashSet(StringComparer.Ordinal);
+    private readonly HashSet<string> _cancelledStatuses =
+        rules.CancelledStatuses.Select(s => s.Trim()).ToHashSet(StringComparer.Ordinal);
 
     public bool IsAwaitingConfirmation(string? poLineStatus) =>
         !string.IsNullOrWhiteSpace(poLineStatus) && _noEtaStatuses.Contains(poLineStatus.Trim());
 
+    public bool IsCancelled(string? poLineStatus) =>
+        !string.IsNullOrWhiteSpace(poLineStatus) && _cancelledStatuses.Contains(poLineStatus.Trim());
+
     public DateOnly? EtaFor(string? poLineStatus, int confirmedDate)
     {
         if (string.IsNullOrWhiteSpace(poLineStatus)) return null;
-        if (IsAwaitingConfirmation(poLineStatus)) return null;
+        if (IsAwaitingConfirmation(poLineStatus) || IsCancelled(poLineStatus)) return null;
         if (confirmedDate <= 0) return null;
 
         return DateOnly.TryParseExact(

@@ -16,13 +16,17 @@ public sealed class CardsTests
     private static WorkbenchRow Row(
         string? buyStatus = "OK", DateOnly? moStart = null, DateOnly? planned = null, DateOnly? closed = null,
         string? updatedUtc = "2026-11-09T01:00:00", LiveData live = LiveData.Found, string? poStatus = "35",
-        OkNg? okNg = OkNg.Ok)
+        OkNg? okNg = OkNg.Ok, RaisedPo? raised = null, bool cancelled = false, int? leadTimeDays = null)
     {
         var entry = new LineEntryRecord(null, null, null, updatedUtc is null ? null : "SRXGLOBAL\\x", updatedUtc);
         var line = new WorkbenchLine("9118010|ITEM1|1", "9118010", moStart, "ITEM1", null, null, null, "BUYER1", "C",
-            "Late Order", buyStatus, 10m, null, planned, "5308890.1.1", closed, entry);
-        return new WorkbenchRow(line, live, live == LiveData.Found ? poStatus : null, null, null, okNg);
+            "Late Order", buyStatus, 10m, null, planned, "5308890.1.1", closed, entry, leadTimeDays);
+        return new WorkbenchRow(line, live, live == LiveData.Found ? poStatus : null, null, null, okNg,
+            RaisedSinceFile: raised, PoCancelled: cancelled);
     }
+
+    private static readonly RaisedPo RaisedToday =
+        new(new PoLineRef("5311696", 1, 0), "15", new DateTime(2026, 11, 10, 10, 30, 0));
 
     private static bool In(Card card, WorkbenchRow row) => Cards.Matches(card, row, Context);
 
@@ -71,6 +75,52 @@ public sealed class CardsTests
     public void Overdue_ALineThatHasAPo_IsNotOverdueToOrder() =>
         // MSP has its own word for a late PO ("Late Order"); that is not this card.
         In(Card.OverdueToOrder, Row("Late Order", new DateOnly(2026, 6, 4), planned: Jan22)).Should().BeFalse();
+
+    // ---- Corrections to the morning file (2026-12-03) -----------------------------------------
+    // The file says what MSP saw at 05:30. A PO raised since then takes the line out of No PO; a PO cancelled in
+    // MOVEX (status 99) puts it back in, because the buyer's next step is the same: raise a PO (Hector, 2026-12-03).
+
+    [Fact]
+    public void NoPo_ALineWithAPoRaisedSinceTheFile_IsNoLongerNoPo()
+    {
+        In(Card.NoPo, Row("No purchase order", raised: RaisedToday)).Should().BeFalse();
+        In(Card.OverdueToOrder, Row("No purchase order", new DateOnly(2026, 6, 4), planned: Jan22, raised: RaisedToday))
+            .Should().BeFalse();
+    }
+
+    [Fact]
+    public void NoPo_ALineWhosePoWasCancelledInMovex_IsNoPo() =>
+        In(Card.NoPo, Row("Unconfirmed PO", poStatus: "99", cancelled: true)).Should().BeTrue();
+
+    [Fact]
+    public void NoPo_ACancelledPoReplacedByANewOne_IsNotNoPo() =>
+        In(Card.NoPo, Row("Unconfirmed PO", poStatus: "99", cancelled: true, raised: RaisedToday)).Should().BeFalse();
+
+    [Fact]
+    public void Overdue_ACancelledLine_IsTestedWithTodayPlusItsLeadTimeInWeekdays()
+    {
+        // Today is Tuesday 10 Nov 2026. 5 weekdays on is Tuesday 17 Nov; MSP's own Planned Date (the old PO's) is ignored.
+        var late = Row("Unconfirmed PO", new DateOnly(2026, 11, 16), planned: new DateOnly(2026, 11, 1), poStatus: "99",
+            cancelled: true, leadTimeDays: 5);
+        var onTime = Row("Unconfirmed PO", new DateOnly(2026, 11, 17), planned: Jan22, poStatus: "99",
+            cancelled: true, leadTimeDays: 5);
+
+        In(Card.OverdueToOrder, late).Should().BeTrue();
+        In(Card.OverdueToOrder, onTime).Should().BeFalse();
+    }
+
+    [Fact]
+    public void Overdue_ACancelledLineWithoutALeadTime_IsNotCalledOverdue() =>
+        In(Card.OverdueToOrder, Row("Unconfirmed PO", new DateOnly(2026, 6, 4), poStatus: "99", cancelled: true))
+            .Should().BeFalse();
+
+    [Theory]
+    [InlineData(2026, 11, 13, 1, 2026, 11, 16)]   // Friday + 1 weekday = Monday
+    [InlineData(2026, 11, 14, 1, 2026, 11, 16)]   // Saturday + 1 weekday = Monday
+    [InlineData(2026, 11, 10, 0, 2026, 11, 10)]
+    [InlineData(2026, 11, 10, 10, 2026, 11, 24)]
+    public void Weekdays_SkipSaturdayAndSunday_AsMspDoes(int y, int m, int d, int days, int ey, int em, int ed) =>
+        Cards.AddWeekdays(new DateOnly(y, m, d), days).Should().Be(new DateOnly(ey, em, ed));
 
     // ---- NG -----------------------------------------------------------------------------------
 

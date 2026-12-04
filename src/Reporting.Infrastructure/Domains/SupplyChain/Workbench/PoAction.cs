@@ -15,6 +15,8 @@ namespace Reporting.Infrastructure.Domains.SupplyChain.Workbench;
 /// <param name="ReportAm">The report's "Action message (AM)" column: B7, B3, B1 or blank.</param>
 /// <param name="MrpActionMessage">MRP's own action message on the line (<c>MITPLO.MOACTP</c>), blank if none.</param>
 /// <param name="SupplierName">The supplier's name (<c>CIDMAS.IDSUNM</c>): buyers' OPO sheets filter on it. Not in the report's view.</param>
+/// <param name="Entered">When the PO was entered in MOVEX (<c>MPHEAD.IARGDT</c> + <c>IARGTM</c>, server local time), to find
+/// POs raised since the morning MSP file. Null when MOVEX holds no readable date and time. Not in the report's view.</param>
 public sealed record PoAction(
     PoLineRef Ref,
     string Warehouse,
@@ -35,7 +37,8 @@ public sealed record PoAction(
     string ActionCode,
     string? ReportAm,
     string? MrpActionMessage,
-    string? SupplierName = null)
+    string? SupplierName = null,
+    DateTime? Entered = null)
 {
     /// <summary>The key notes are kept under.</summary>
     public string Key => PoActionKey.For(Ref);
@@ -60,7 +63,14 @@ public static class PoActionCode
     public const string NoAction = "NO_ACTION";
     public const string NoteNoAction = "NOTE_NO_ACTION";
 
-    public static readonly IReadOnlyList<string> All = [Cancel, Confirm, Defer, BringForward, NoAction, NoteNoAction];
+    /// <summary>
+    /// Not a rule of the report: a PO line at status 15, released but not yet printed or sent to the supplier
+    /// (2026-12-03). It has no action, since the supplier has nothing to act on yet, and is left out of the
+    /// supplier report download, which stays the report's 20-74.
+    /// </summary>
+    public const string NotSent = "NOT_SENT";
+
+    public static readonly IReadOnlyList<string> All = [Cancel, Confirm, Defer, BringForward, NoAction, NoteNoAction, NotSent];
 
     public static bool IsKnown(string? code) =>
         !string.IsNullOrWhiteSpace(code) && All.Contains(code.Trim().ToUpperInvariant());
@@ -80,6 +90,7 @@ public static class PoActionMenu
         (PoActionCode.BringForward, "Goods to be brought forward", "Confirmed after MRP's new date."),
         (PoActionCode.NoAction, "No action required", "At status 35 with no confirmed date, or confirmed as requested."),
         (PoActionCode.NoteNoAction, "Note: No action required", "None of the other rules applies."),
+        (PoActionCode.NotSent, "Not yet sent", "Released in MOVEX but not yet printed or sent to the supplier (status 15)."),
     ];
 
     /// <summary>The name of a code, or the code itself if it is not one of the six.</summary>

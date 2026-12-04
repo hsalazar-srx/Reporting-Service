@@ -123,6 +123,15 @@ public sealed class CategoryMenuTests : IDisposable
         CategoryView.ForLineKey(lineKey).Should().Be(view);
     }
 
+    [Theory]
+    [InlineData("9118010|ITEM1|1", new[] { CategoryView.Msp, CategoryView.Po })]
+    [InlineData("PPW|D01|LFHY410004", new[] { CategoryView.Ppw })]
+    [InlineData("PO|5306540.1.0", new[] { CategoryView.Po })]
+    public void TheViewsARowTakesCategoriesFrom_AddThePoViewToMspLines(string lineKey, string[] views)
+    {
+        CategoryView.AcceptedFor(lineKey).Should().Equal(views);
+    }
+
     [Fact]
     public void Seed_EmptyMenu_AddsEntriesInOrder()
     {

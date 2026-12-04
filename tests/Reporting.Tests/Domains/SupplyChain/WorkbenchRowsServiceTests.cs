@@ -618,6 +618,7 @@ public sealed class WorkbenchRowsServiceTests : IDisposable
 
         result.Rows.Should().ContainSingle().Which.PoAction.Should().BeNull();
         result.LiveAvailable.Should().BeTrue();   // the PO status read is separate and still worked
+        result.NewPosChecked.Should().BeFalse();  // but POs raised since the file could not be looked for
     }
 
     [Fact]
@@ -651,12 +652,339 @@ public sealed class WorkbenchRowsServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task APageWithNoPoLines_DoesNotReadTheActions()
+    public async Task APageWithNoPoLinesAndNoNoPoLines_DoesNotReadTheActions()
+    {
+        Load(Line("ITEM3", "BUYER1", change: l => l with { BuyStatus = "OK" }));
+
+        await ServiceWithActions().GetRowsAsync(Manager, Query(), null);
+
+        _actions.Reads.Should().Be(0);
+    }
+
+    // ---- Corrections to the morning file (slice 1b, 2026-12-03) ------------------------------
+    // The file was written at 05:50 on 10 Nov (Load). MSP matches POs to MOs by item alone (dbmovex.php:1244), so a PO
+    // raised for the item since then is shown on the item's No PO lines, without claiming it covers that MO.
+
+    private static readonly DateTime FileWritten = Today.ToDateTime(new TimeOnly(5, 50));
+
+    private static PoAction RaisedPo(string po, string item = "ITEM3", DateTime? entered = null, string status = "15") =>
+        PoActionTestData.Action(po, 1, 0, item: item, status: status,
+            code: status == "15" ? PoActionCode.NotSent : PoActionCode.Confirm, entered: entered ?? FileWritten.AddHours(5));
+
+    [Fact]
+    public async Task ANoPoLine_WithAPoRaisedForItsItemSinceTheFile_ShowsThePo()
+    {
+        Load(Line("ITEM3", "BUYER1"));
+        _actions.Actions.Add(RaisedPo("5311696"));
+
+        var result = await ServiceWithActions().GetRowsAsync(Manager, Query(), null);
+
+        var raised = RowFor(result, "ITEM3").RaisedSinceFile;
+        raised.Should().NotBeNull();
+        raised!.Ref.Should().Be(new PoLineRef("5311696", 1, 0));
+        raised.Status.Should().Be("15");
+        result.NewPosChecked.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task APoEnteredBeforeTheFileWasWritten_IsNotRaisedSinceIt()
+    {
+        Load(Line("ITEM3", "BUYER1"));
+        _actions.Actions.Add(RaisedPo("5311696", entered: FileWritten.AddMinutes(-1)));
+
+        RowFor(await ServiceWithActions().GetRowsAsync(Manager, Query(), null), "ITEM3").RaisedSinceFile.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task APoForAnotherItem_IsNotMatched()
+    {
+        Load(Line("ITEM3", "BUYER1"));
+        _actions.Actions.Add(RaisedPo("5311696", item: "ITEM9"));
+
+        RowFor(await ServiceWithActions().GetRowsAsync(Manager, Query(), null), "ITEM3").RaisedSinceFile.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task APoLineAlreadyOnAnotherMspLine_IsNotRaisedSinceTheFile()
+    {
+        // MSP already allocated it (a PO entered on the file's day, before 05:50, to another MO); not news.
+        Load(Line("ITEM3", "BUYER1"),
+            WorkbenchStoreTests.Component("9118011", "ITEM3", "5311696.1.0", "Unconfirmed PO") with { Buyer = "BUYER2" });
+        _actions.Actions.Add(RaisedPo("5311696", entered: FileWritten.AddHours(1)));
+
+        var result = await ServiceWithActions().GetRowsAsync(BuyerOf("BUYER1"), Query(), null);
+
+        RowFor(result, "ITEM3").RaisedSinceFile.Should().BeNull();   // even though the other line is not the caller's
+    }
+
+    [Fact]
+    public async Task WhenSeveralPosWereRaised_TheFirstIsShown()
+    {
+        Load(Line("ITEM3", "BUYER1"));
+        _actions.Actions.Add(RaisedPo("5311700", entered: FileWritten.AddHours(6)));
+        _actions.Actions.Add(RaisedPo("5311696", entered: FileWritten.AddHours(2)));
+
+        RowFor(await ServiceWithActions().GetRowsAsync(Manager, Query(), null), "ITEM3")
+            .RaisedSinceFile!.Ref.Po.Should().Be("5311696");
+    }
+
+    [Fact]
+    public async Task OnlyNoPoLines_ShowAPoRaisedSinceTheFile()
+    {
+        Load(Line("ITEM3", "BUYER1", "5308890.1.1", l => l with { BuyStatus = "Unconfirmed PO" }));
+        _movex.Holds("5308890.1.1");
+        _actions.Actions.Add(RaisedPo("5311696"));
+
+        RowFor(await ServiceWithActions().GetRowsAsync(Manager, Query(), null), "ITEM3").RaisedSinceFile.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task APageOfNoPoLines_ReadsTheActions_ToLookForPosRaisedSinceTheFile()
     {
         Load(Line("ITEM3", "BUYER1"));
 
         await ServiceWithActions().GetRowsAsync(Manager, Query(), null);
 
-        _actions.Reads.Should().Be(0);
+        _actions.Reads.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task ACancelledPoLine_IsNg_HasNoEta_AndIsInNoPo_EvenWhenCategorisedReceived()
+    {
+        // MO 9122798's case, 2026-12-03: the PO MSP linked was cancelled during the day, and the line showed OK from
+        // the cancelled line's old confirmed date.
+        Load(Line("ITEM1", "BUYER1", "5311379.1.0", l => l with { BuyStatus = "Unconfirmed PO" }));
+        _movex.Holds("5311379.1.0", status: "99", confirmed: 20261111);
+        Categorise("ITEM1", "Received");
+
+        var service = ServiceWithActions();
+        var row = RowFor(await service.GetRowsAsync(Manager, Query(), null), "ITEM1");
+        var noPo = await service.GetRowsAsync(Manager, Query(), null, card: Card.NoPo);
+
+        row.PoCancelled.Should().BeTrue();
+        row.Eta.Should().BeNull();
+        row.OkNg.Should().Be(OkNg.Ng);
+        noPo.Rows.Should().ContainSingle().Which.Line.Item.Should().Be("ITEM1");
+    }
+
+    [Fact]
+    public async Task WhenTheActionsCannotBeRead_NoPoIsTheFilesView_AndSaysSo()
+    {
+        Load(Line("ITEM3", "BUYER1"));
+        _actions.Actions.Add(RaisedPo("5311696"));
+        _actions.Down = true;
+
+        var noPo = await ServiceWithActions().GetRowsAsync(Manager, Query(), null, card: Card.NoPo);
+
+        noPo.Rows.Should().ContainSingle();
+        noPo.NewPosChecked.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task TheNoPoAndOverdueCounts_EqualTheirLists_WithTheCorrections()
+    {
+        Load(Line("ITEM1", "BUYER1", "5311379.1.0", l => l with { BuyStatus = "Unconfirmed PO" }),  // cancelled today
+            Line("ITEM3", "BUYER1"),                                                               // PO raised today
+            Line("ITEM4", "BUYER1"),                                                               // still no PO
+            Line("ITEM5", "BUYER1", "5308890.1.1", l => l with { BuyStatus = "Unconfirmed PO" }));  // unchanged
+        _movex.Holds("5311379.1.0", status: "99");
+        _movex.Holds("5308890.1.1", status: "20");
+        _actions.Actions.Add(RaisedPo("5311696", item: "ITEM3"));
+
+        var rows = ServiceWithActions();
+        var summary = await new WorkbenchSummaryService(rows).GetAsync(Manager, Division);
+        var noPo = await rows.GetRowsAsync(Manager, Query(), null, card: Card.NoPo);
+        var overdue = await rows.GetRowsAsync(Manager, Query(), null, card: Card.OverdueToOrder);
+
+        noPo.Rows.Select(r => r.Line.Item).Should().BeEquivalentTo("ITEM1", "ITEM4");
+        summary.Cards[Card.NoPo].Should().Be(noPo.Total);
+        summary.Cards[Card.OverdueToOrder].Should().Be(overdue.Total);
+        summary.NewPosChecked.Should().BeTrue();
+    }
+
+    // ---- PO-only rows: open PO lines on no MSP line (two tabs, 2026-12-04) --------------------
+
+    private const string PoOnlyKey = "PO|5309000.1.0";
+
+    private void NoteOnPoLine(string key, string details, string buyer = "BUYER1") =>
+        new LineEntryService(_store, OkNgPolicyTests.Rules(), () => Now)
+            .Update(Manager, Division, key, new EntryUpdate(Details: details), new LineState(buyer, IsMoHeader: false, ClosedDate: null))
+            .Status.Should().Be(EntryUpdateStatus.Saved);
+
+    private Task<RowsResult> WithPoOnly(SupplyChainCaller caller, Func<LineQuery, LineQuery>? change = null, OkNg? okNg = null,
+        Card? card = null) =>
+        ServiceWithActions().GetRowsAsync(caller, Query(q => (change ?? (x => x))(q with { All = true })), okNg, card: card,
+            includePoOnly: true);
+
+    /// <summary>ITEM1's MSP line is on 5308890.1.1; 5309000.1.0 (ITEM9) is on no MSP line.</summary>
+    private void LoadOnePoOnly(string poOnlyBuyer = "BUYER1")
+    {
+        Load(Line("ITEM1", "BUYER1", "5308890.1.1"));
+        _movex.Holds("5308890.1.1");
+        _actions.Actions.Add(PoActionTestData.Action("5308890", 1, 1, code: PoActionCode.Defer));
+        _actions.Actions.Add(PoActionTestData.Action("5309000", 1, 0, new DateOnly(2026, 12, 15), PoActionCode.BringForward,
+            buyer: poOnlyBuyer, item: "ITEM9"));
+    }
+
+    [Fact]
+    public async Task PoOnlyRows_AreTheOpenPoLinesOnNoMspLine_WithTheirActionDatesAndNote()
+    {
+        LoadOnePoOnly();
+        NoteOnPoLine(PoOnlyKey, "Supplier says 12 Dec");
+
+        var result = await WithPoOnly(Manager);
+
+        result.Rows.Select(r => r.Line.LineKey).Should().Equal("9118010|ITEM1|1", PoOnlyKey);
+        result.Total.Should().Be(2);
+        result.PoOnlyIncluded.Should().BeTrue();
+        var poOnly = result.Rows.Single(r => r.Kind == RowKind.PoOnly);
+        poOnly.Line.Item.Should().Be("ITEM9");
+        poOnly.Line.Description.Should().Be("ITEM9 description");
+        poOnly.Line.Buyer.Should().Be("BUYER1");
+        poOnly.Line.PoLine.Should().Be("5309000.1.0");
+        poOnly.Line.Entry.Details.Should().Be("Supplier says 12 Dec");
+        poOnly.PoAction!.Action.ActionCode.Should().Be(PoActionCode.BringForward);
+        poOnly.PoStatus.Should().Be("35");
+        poOnly.Eta.Should().Be(new DateOnly(2026, 12, 1));            // the confirmed date, as on MSP rows
+        poOnly.RequestedDate.Should().Be(new DateOnly(2026, 12, 1));
+        poOnly.OkNg.Should().BeNull();                                 // no MO to be on time for
+        result.Rows.Single(r => r.Kind == RowKind.Msp).Line.Item.Should().Be("ITEM1");
+    }
+
+    [Fact]
+    public async Task PoOnlyRows_ComeOnlyWhenAskedFor()
+    {
+        LoadOnePoOnly();
+
+        var result = await ServiceWithActions().GetRowsAsync(Manager, Query(q => q with { All = true }), null);
+
+        result.Rows.Should().ContainSingle().Which.Kind.Should().Be(RowKind.Msp);
+        result.PoOnlyIncluded.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task APoLineWhoseMspLineHasGone_IsPoOnly()
+    {
+        LoadOnePoOnly();
+        Load(Line("ITEM2", "BUYER1"));   // ITEM1's line leaves the file; its PO line is still open
+
+        var result = await WithPoOnly(Manager);
+
+        result.Rows.Where(r => r.Kind == RowKind.PoOnly).Select(r => r.Line.PoLine)
+            .Should().BeEquivalentTo("5308890.1.1", "5309000.1.0");
+    }
+
+    [Fact]
+    public async Task ABuyer_SeesTheirOwnPoOnlyLinesOnly()
+    {
+        LoadOnePoOnly(poOnlyBuyer: "BUYER2");
+
+        (await WithPoOnly(BuyerOf("BUYER1"))).Rows.Should().NotContain(r => r.Kind == RowKind.PoOnly);
+        (await WithPoOnly(BuyerOf("BUYER2"))).Rows.Should().ContainSingle(r => r.Kind == RowKind.PoOnly);
+    }
+
+    [Fact]
+    public async Task TheBuyerSearchCategoryAndTypeFilters_ApplyToPoOnlyRows()
+    {
+        LoadOnePoOnly();
+        NoteOnPoLine(PoOnlyKey, "x");
+
+        (await WithPoOnly(Manager, q => q with { Search = "item9" })).Rows.Should().ContainSingle(r => r.Kind == RowKind.PoOnly);
+        (await WithPoOnly(Manager, q => q with { Search = "5309000" })).Rows.Should().ContainSingle(r => r.Kind == RowKind.PoOnly);
+        (await WithPoOnly(Manager, q => q with { Buyer = "BUYER2" })).Rows.Should().BeEmpty();
+        (await WithPoOnly(Manager, q => q with { Category = "Expediting" })).Rows.Should().BeEmpty();
+        (await WithPoOnly(Manager, q => q with { Type = "Component" })).Rows.Should().NotContain(r => r.Kind == RowKind.PoOnly);
+    }
+
+    [Fact]
+    public async Task CardsAndTheOkNgFilter_StayAboutMspLines()
+    {
+        LoadOnePoOnly();
+
+        (await WithPoOnly(Manager, card: Card.NotUpdated)).Rows.Should().NotContain(r => r.Kind == RowKind.PoOnly);
+        (await WithPoOnly(Manager, okNg: OkNg.Ok)).Rows.Should().NotContain(r => r.Kind == RowKind.PoOnly);
+    }
+
+    [Fact]
+    public async Task WhenTheOpenPoLinesCannotBeRead_TheMspRowsStillComeBack_AndSaySo()
+    {
+        LoadOnePoOnly();
+        _actions.Down = true;
+
+        var result = await WithPoOnly(Manager);
+
+        result.Rows.Should().ContainSingle().Which.Kind.Should().Be(RowKind.Msp);
+        result.PoOnlyIncluded.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task TheOpenPoLinesAreReadOnce_ForTheActionsAndThePoOnlyRows()
+    {
+        LoadOnePoOnly();
+
+        await WithPoOnly(Manager);
+
+        _actions.Reads.Should().Be(1);
+    }
+
+    // ---- A PO line's note follows it onto the MSP line that names it ---------------------------
+
+    [Fact]
+    public async Task APoOnlyLinesNote_MovesToTheMspLine_WhenTheFileLinksItToAnMo()
+    {
+        LoadOnePoOnly();
+        NoteOnPoLine(PoOnlyKey, "Supplier says 12 Dec");
+
+        // The next morning MSP allocates 5309000.1.0 to an MO shortfall.
+        Load(Line("ITEM1", "BUYER1", "5308890.1.1"), Line("ITEM9", "BUYER1", "5309000.1.0"));
+        var result = await WithPoOnly(Manager);
+
+        var msp = RowFor(result, "ITEM9");
+        msp.Kind.Should().Be(RowKind.Msp);
+        msp.Line.Entry.Details.Should().Be("Supplier says 12 Dec");
+        msp.Line.Entry.UpdatedBy.Should().Be(@"SRXGLOBAL\amanager");   // who wrote it, not the carry
+        result.Rows.Should().NotContain(r => r.Kind == RowKind.PoOnly);
+    }
+
+    [Fact]
+    public void TheCarry_IsRecordedInTheHistory_AsTheWorkbench()
+    {
+        NoteOnPoLine(PoOnlyKey, "Supplier says 12 Dec");
+
+        Load(Line("ITEM9", "BUYER1", "5309000.1.0"));
+
+        using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={_path};Pooling=False");
+        var history = Dapper.SqlMapper.Query<(string Field, string? OldValue, string? NewValue, string ChangedBy)>(connection,
+            "SELECT Field, OldValue, NewValue, ChangedBy FROM EntryChange WHERE LineKey = '9118010|ITEM9|1';").ToList();
+        history.Should().ContainSingle();
+        history[0].Should().Be((nameof(EntryField.Details), ((string?)null), "Supplier says 12 Dec",
+            $"Workbench (carried from {PoOnlyKey})"));
+    }
+
+    [Fact]
+    public void TheCarry_NeverOverwritesAnMspLinesOwnNote_NorRefillsOneClearedOnPurpose()
+    {
+        Load(Line("ITEM9", "BUYER1"));
+        Categorise("ITEM9", "Expediting");
+        new LineEntryService(_store, OkNgPolicyTests.Rules(), () => Now)
+            .Update(Manager, Division, "9118010|ITEM9|1", new EntryUpdate(Category: "")).Status.Should().Be(EntryUpdateStatus.Saved);
+        NoteOnPoLine(PoOnlyKey, "Supplier says 12 Dec");
+
+        Load(Line("ITEM9", "BUYER1", "5309000.1.0"));
+
+        _store.ReadEntries(Division, ["9118010|ITEM9|1"])["9118010|ITEM9|1"].Details.Should().BeNull();
+    }
+
+    [Fact]
+    public void TheCarry_RunsAtStart_ForLinesAlreadyNamingANotedPoLine()
+    {
+        // Deploy day: MSP lines already name PO lines whose notes were written on the Open PO actions tab.
+        Load(Line("ITEM9", "BUYER1", "5309000.1.0"));
+        NoteOnPoLine(PoOnlyKey, "Supplier says 12 Dec");
+
+        _store.CarryPoNotesToMspLines(Now).Should().Be(1);
+        _store.CarryPoNotesToMspLines(Now).Should().Be(0);   // once
+
+        _store.ReadEntries(Division, ["9118010|ITEM9|1"])["9118010|ITEM9|1"].Details.Should().Be("Supplier says 12 Dec");
     }
 }

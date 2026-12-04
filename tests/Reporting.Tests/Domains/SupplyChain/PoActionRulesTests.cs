@@ -81,10 +81,13 @@ public sealed class PoActionRulesTests
     }
 
     [Fact]
-    public void Codes_AreFixed_OnePerBranchOfTheSupplierReport()
+    public void Codes_AreFixed_OnePerBranchOfTheSupplierReport_ThenNotYetSent()
     {
-        PoActionCode.All.Should().Equal("CANCEL", "CONFIRM", "DEFER", "BRING_FORWARD", "NO_ACTION", "NOTE_NO_ACTION");
+        // NOT_SENT (status 15) is not a branch of the report; it is last so the report's order is unchanged.
+        PoActionCode.All.Should().Equal("CANCEL", "CONFIRM", "DEFER", "BRING_FORWARD", "NO_ACTION", "NOTE_NO_ACTION",
+            "NOT_SENT");
         PoActionCode.IsKnown("defer").Should().BeTrue();
+        PoActionCode.IsKnown("not_sent").Should().BeTrue();
         PoActionCode.IsKnown("SOMETHING").Should().BeFalse();
     }
 
@@ -94,7 +97,7 @@ public sealed class PoActionRulesTests
         PoActionMenu.Default.Select(d => d.Code).Should().Equal(PoActionCode.All);
         PoActionMenu.Default.Select(d => d.Name).Should().Equal(
             "Cancellation", "Please confirm order", "Goods to be Deferred", "Goods to be brought forward",
-            "No action required", "Note: No action required");
+            "No action required", "Note: No action required", "Not yet sent");
     }
 
     [Fact]
@@ -109,10 +112,11 @@ public sealed class PoActionRulesTests
 internal static class PoActionTestData
 {
     public static PoAction Action(string po, int line = 1, int sub = 0, DateOnly? newRequired = null,
-        string code = PoActionCode.Defer, string? buyer = "BUYER1", string warehouse = "D01", string item = "ITEM1") =>
+        string code = PoActionCode.Defer, string? buyer = "BUYER1", string warehouse = "D01", string item = "ITEM1",
+        string status = "35", DateTime? entered = null) =>
         new(new PoLineRef(po, line, sub), warehouse, item, ItemDescription: $"{item} description", OrderQty: 100m,
-            ReceivedQty: 0m, Status: "35", OrderSent: new DateOnly(2026, 10, 1), RequestedDate: new DateOnly(2026, 12, 1),
+            ReceivedQty: 0m, Status: status, OrderSent: new DateOnly(2026, 10, 1), RequestedDate: new DateOnly(2026, 12, 1),
             ConfirmedDate: new DateOnly(2026, 12, 1), NewRequiredDate: newRequired, DevConfirmDate: null, Buyer: buyer,
             Supplier: "SUP01", Facility: warehouse[..1], WorkingDays: 10, ActionCode: code,
-            ReportAm: "B3", MrpActionMessage: "B3");
+            ReportAm: "B3", MrpActionMessage: "B3", Entered: entered);
 }

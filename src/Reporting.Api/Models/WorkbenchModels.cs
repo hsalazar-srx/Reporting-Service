@@ -87,6 +87,12 @@ public sealed class RowsRequest
 
     /// <summary>Every matching line as one page (page and pageSize are ignored), for filtering in the browser.</summary>
     public bool All { get; set; }
+
+    /// <summary>
+    /// Also the PO-only rows (<c>kind</c> "PoOnly"): open PO lines on no open MSP line, after the MSP lines. Reads every
+    /// line, like <c>okNg</c>. Ignored with a <c>card</c> or <c>okNg</c>, which are about MSP lines.
+    /// </summary>
+    public bool IncludePoOnly { get; set; }
 }
 
 /// <summary>What MOVEX says about the line's PO now. Fields are null unless <paramref name="State"/> is "Found".</summary>
@@ -98,15 +104,25 @@ public sealed record LiveDto(string State, string? PoStatus, DateOnly? Eta, Date
 
 /// <summary>
 /// The weekly supplier action report's action for an MSP row's PO line: the fixed code, its name, MRP's new required
-/// date, the report's AM column, and how many more MRP entries MOVEX holds for the line.
+/// date, the report's AM column, and how many more MRP entries MOVEX holds for the line. The fields after those are the
+/// rest of the report's columns (<see cref="PoActionRowDto"/>), so the MSP lines tab can download the supplier action
+/// report's layout since the Open PO actions tab was folded into it (2026-12-04).
 /// </summary>
 public sealed record MspRowPoActionDto(
-    string Action, string ActionName, DateOnly? NewRequiredDate, string? ReportAm, int OtherMrpEntries);
+    string Action, string ActionName, DateOnly? NewRequiredDate, string? ReportAm, int OtherMrpEntries,
+    string? Warehouse = null, decimal? OrderQty = null, decimal? ReceivedQty = null, string? Status = null,
+    DateOnly? OrderSent = null, DateOnly? RequestedDate = null, DateOnly? ConfirmedDate = null,
+    DateOnly? DevConfirmDate = null, string? Buyer = null, string? Supplier = null, string? SupplierName = null,
+    int? WorkingDays = null, string? MrpActionMessage = null);
 
 /// <summary>
 /// One Workbench line: the MSP columns, the person's entry, the live PO fields and OK/NG. OkNg is "OK" or "NG",
 /// or null when it cannot be known (MOVEX unreachable and the line is not Received). PoAction is the supplier
 /// report's action when the line's PO line is open, else null.
+///
+/// Kind is "Msp" for a line of the MSP file, or "PoOnly" for an open PO line on no MSP line (asked for with
+/// <c>includePoOnly</c>). A PO-only row's key is <c>PO|po.line.sub</c>; its MO, customer, type, status, buy status,
+/// quantities and planned date are null or empty, and so is its OkNg (there is no MO to be on time for).
 /// </summary>
 public sealed record WorkbenchRowDto(
     string LineKey,
@@ -128,14 +144,35 @@ public sealed record WorkbenchRowDto(
     LineEntryDto Entry,
     LiveDto Live,
     string? OkNg,
-    MspRowPoActionDto? PoAction = null);
+    MspRowPoActionDto? PoAction = null,
+    RaisedPoDto? PoRaisedSinceFile = null,
+    bool PoCancelled = false,
+    string Kind = "Msp");
+
+/// <summary>
+/// A PO raised for the line's item since the MSP file was written (the line had no PO, or its PO is now cancelled).
+/// MSP matches POs to MOs by item, so this says a PO exists for the item, not that it covers this MO. Entered is the
+/// server's local time, with no offset, as <see cref="MspFileDto.WrittenAt"/>.
+/// </summary>
+public sealed record RaisedPoDto(string PoLine, string? Status, DateTime Entered);
+
+/// <summary>
+/// The MSP file the lines come from (the division's last applied sync). WrittenAt is the file's write time in the
+/// server's local time (Melbourne), with no offset: the columns MSP calculates (Buy Status, PO line, quantities,
+/// planned date) are as of that moment, while PO status, ETA, OK/NG and PO action are read live.
+/// </summary>
+public sealed record MspFileDto(string FileName, DateTime WrittenAt);
 
 /// <summary>
 /// A page of rows. Total counts the rows matching across all pages (after the OK/NG filter, if one was given).
 /// LiveAvailable is false when MOVEX could not be read; with an OK/NG filter there are then no rows.
+/// MspFile is null when the division has never synced. NewPosChecked is false when POs raised since the file could not
+/// be looked for; No PO and Overdue to order are then the file's view. PoOnlyIncluded is true when PO-only rows were
+/// asked for and are in the list; false when they were asked for but the open PO lines could not be read.
 /// </summary>
 public sealed record RowsResponse(
-    IReadOnlyList<WorkbenchRowDto> Rows, int Total, int Page, int PageSize, bool LiveAvailable, string CorrelationId);
+    IReadOnlyList<WorkbenchRowDto> Rows, int Total, int Page, int PageSize, bool LiveAvailable, string CorrelationId,
+    MspFileDto? MspFile = null, bool NewPosChecked = false, bool PoOnlyIncluded = false);
 
 /// <summary>Query string of GET api/v1/supplychain/workbench/summary.</summary>
 public sealed class SummaryRequest
@@ -165,7 +202,9 @@ public sealed record SummaryResponse(
     IReadOnlyDictionary<string, int?> Cards,
     IReadOnlyList<BuyerBacklogDto> Backlog,
     bool LiveAvailable,
-    string CorrelationId);
+    string CorrelationId,
+    MspFileDto? MspFile = null,
+    bool NewPosChecked = false);
 
 /// <summary>Query string of GET api/v1/supplychain/workbench/trend.</summary>
 public sealed class TrendRequest
@@ -335,3 +374,51 @@ public sealed record PoActionTypeDto(string Code, string Name, string? Hint);
 public sealed record PoActionsResponse(
     IReadOnlyList<PoActionRowDto> Rows, int Total, int Page, int PageSize, IReadOnlyList<PoActionTypeDto> ActionTypes,
     bool LiveAvailable, string CorrelationId);
+
+// ---- Feedback ------------------------------------------------------------------------------------
+
+/// <summary>Body of POST api/v1/supplychain/workbench/feedback.</summary>
+public sealed class FeedbackCreateRequest
+{
+    /// <summary>bug, idea or question.</summary>
+    public string? Kind { get; set; }
+
+    /// <summary>What happened or what is wanted; up to 4,000 characters.</summary>
+    public string? Text { get; set; }
+
+    /// <summary>
+    /// What the page was showing, as a JSON object the person saw before sending (tab, filters, the row raised from,
+    /// app version, browser); up to 2,000 characters. Optional.
+    /// </summary>
+    public System.Text.Json.JsonElement? Context { get; set; }
+}
+
+/// <summary>Query string of GET api/v1/supplychain/workbench/feedback.</summary>
+public sealed class FeedbackListRequest
+{
+    /// <summary>Only items at this status (new, in-progress, fixed, wont-fix, answered).</summary>
+    public string? Status { get; set; }
+
+    /// <summary>Only the caller's own items.</summary>
+    public bool Mine { get; set; }
+}
+
+/// <summary>Body of PATCH api/v1/supplychain/workbench/feedback/{id}. Managers only.</summary>
+public sealed class FeedbackUpdateRequest
+{
+    public string? Status { get; set; }
+
+    /// <summary>The answer to the person, up to 2,000 characters; null keeps the one given before.</summary>
+    public string? Response { get; set; }
+}
+
+/// <summary>An item of feedback. Times are UTC; Context is the JSON text the page sent, or null.</summary>
+public sealed record FeedbackDto(
+    long Id, DateTime CreatedUtc, string CreatedBy, string Role, string Kind, string Text, string? Context, string Status,
+    string? StatusBy, DateTime? StatusUtc, string? Response);
+
+public sealed record FeedbackSavedResponse(FeedbackDto Item, string CorrelationId);
+
+/// <summary>Items newest first, with the kinds and statuses the screen offers.</summary>
+public sealed record FeedbackListResponse(
+    IReadOnlyList<FeedbackDto> Items, IReadOnlyList<string> Kinds, IReadOnlyList<string> Statuses, string CorrelationId);

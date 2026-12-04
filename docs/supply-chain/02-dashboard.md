@@ -11,6 +11,13 @@ Overdue to order, NG, Awaiting confirmation, Not updated. Same card definitions 
 scoped to what the person may see. NG and Awaiting confirmation are null when MOVEX cannot be read. Shown as a
 table in the portal (not a chart, by decision).
 
+The summary also carries `mspFile` (see [01](01-workbench-msp-lines.md), "Freshness on the page"). Gone from MSP is
+counted from the morning file alone, so the portal marks it ◷ "daily". NG and Awaiting confirmation are live. No PO and
+Overdue to order are partly live since 2026-12-03: they leave out lines with a PO raised since the file and take in lines
+whose PO is cancelled in MOVEX (01, "Corrections to the morning file"). `newPosChecked: false` says the POs raised since
+the file could not be looked for, so those two counts are the file's view. The trend keeps the figures written straight
+after the morning sync.
+
 ## Trend
 
 Each sync writes the day's figures to `DailyCount` (day, division, buyer, kind, bucket, count).

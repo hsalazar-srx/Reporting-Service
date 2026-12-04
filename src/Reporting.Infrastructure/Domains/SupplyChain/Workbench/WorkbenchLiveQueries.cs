@@ -130,6 +130,11 @@ public static class PlannedBuyQueries
 /// MRP category 251 in the join, no supplier e-mail filter, a division filter, a fixed code per rule
 /// (<see cref="PoActionCode"/>) instead of the report's words, and the supplier's name as an extra last column. The view's two GETDATE() branches can never fire
 /// (a date at midnight against the current time) and are left out with the same result.
+///
+/// Added 2026-12-03, outside the report: status 15 lines (released, not yet sent), with their own code
+/// <see cref="PoActionCode.NotSent"/> ahead of every rule, so a released PO is not invisible until B2B sends it; and
+/// the PO's entry date and time (<c>MPHEAD.IARGDT</c>, <c>IARGTM</c>, vault MPHEAD note) after the supplier's name, to
+/// find POs raised since the MSP file. Lines at 20-74 get the same action as before.
 /// </summary>
 public static class PoActionQueries
 {
@@ -141,6 +146,7 @@ public static class PoActionQueries
                 SELECT L.IBCONO, L.IBPUNO, L.IBPNLI, L.IBPNLS, L.IBWHLO, L.IBITNO, L.IBPITD, L.IBORQA, L.IBRVQA, L.IBPUSL,
                        NULLIF(L.IBDWDT, 0) AS DWDT, NULLIF(L.IBCODT, 0) AS CODT, NULLIF(L.IBPDDT, 0) AS PDDT,
                        H.IAFACI, H.IASUNO, NULLIF(H.IALEDT, 0) AS LEDT, B.MBBUYE, S.IDSUNM AS SUNM,
+                       H.IARGDT AS RGDT, H.IARGTM AS RGTM,
                        P.MOACTP AS AM, NULLIF(P.MONNDT, 0) AS ALT
                   FROM {s}.MPLINE L
                  INNER JOIN {s}.MPHEAD H ON H.IACONO = L.IBCONO AND H.IAPUNO = L.IBPUNO
@@ -152,7 +158,7 @@ public static class PoActionQueries
                                         AND P.MORIDL = L.IBPNLI * 1000 + L.IBPNLS
                  WHERE L.IBCONO = ?
                    AND C.CFDIVI = ?
-                   AND L.IBPUSL >= '20' AND L.IBPUSL <= '74'
+                   AND L.IBPUSL >= '15' AND L.IBPUSL <= '74'
                    AND L.IBORQA - L.IBRVQA > 0
                    AND H.IAFACI <> 'P'
                    AND H.IAORTY NOT IN ('040', 'H40')
@@ -169,20 +175,23 @@ public static class PoActionQueries
                    COALESCE(LEDT, 0), COALESCE(DWDT, 0), COALESCE(CODT, 0), COALESCE(ALT, 0),
                    CASE WHEN ALT IS NULL THEN 0 ELSE COALESCE(PDDT, 0) END,
                    TRIM(MBBUYE), TRIM(IASUNO), TRIM(IAFACI), WORKDAYS,
-                   CASE WHEN AM = 'B7'                                     THEN '{PoActionCode.Cancel}'
+                   CASE WHEN IBPUSL < '20'                                 THEN '{PoActionCode.NotSent}'
+                        WHEN AM = 'B7'                                     THEN '{PoActionCode.Cancel}'
                         WHEN CODT IS NULL AND IBPUSL <> '35'               THEN '{PoActionCode.Confirm}'
                         WHEN CODT IS NULL AND IBPUSL = '35'                THEN '{PoActionCode.NoAction}'
                         WHEN WORKDAYS > 4 AND CODT < ALT                   THEN '{PoActionCode.Defer}'
                         WHEN WORKDAYS > 0 AND CODT > ALT                   THEN '{PoActionCode.BringForward}'
                         WHEN ALT IS NULL AND DWDT = CODT AND IBPUSL = '35'  THEN '{PoActionCode.NoAction}'
                         ELSE '{PoActionCode.NoteNoAction}' END,
-                   CASE WHEN AM = 'B7'                      THEN 'B7'
+                   CASE WHEN IBPUSL < '20'                  THEN ''
+                        WHEN AM = 'B7'                      THEN 'B7'
                         WHEN CODT IS NULL                   THEN ''
                         WHEN WORKDAYS > 4 AND CODT < DWDT   THEN 'B3'
                         WHEN WORKDAYS > 4 AND CODT > DWDT   THEN 'B1'
                         ELSE '' END,
                    TRIM(COALESCE(AM, '')),
-                   TRIM(SUNM)
+                   TRIM(SUNM),
+                   COALESCE(RGDT, 0), COALESCE(RGTM, 0)
               FROM WD
             """;
         return new Db2Query(sql, [company, division]);

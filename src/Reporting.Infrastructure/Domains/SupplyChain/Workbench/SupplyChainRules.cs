@@ -23,6 +23,12 @@ public sealed class SupplyChainRules
     public List<string> NoEtaStatuses { get; set; } = [];
 
     /// <summary>
+    /// PO line statuses that mean the order was cancelled. "99" = cancelled order (a buyer to Hector, 2026-12-03). Such
+    /// a line has no ETA, is always NG, and counts in No PO: the buyer's next step is to raise a PO (Hector, 2026-12-03).
+    /// </summary>
+    public List<string> CancelledStatuses { get; set; } = [];
+
+    /// <summary>
     /// Generic buyer codes (e.g. PRGMGRD01) that only managers may edit, until the lines are
     /// reassigned in MOVEX (purchasing, 2026-11-05).
     /// </summary>

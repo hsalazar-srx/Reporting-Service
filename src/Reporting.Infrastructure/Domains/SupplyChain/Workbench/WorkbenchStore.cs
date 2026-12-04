@@ -22,6 +22,12 @@ public sealed record SyncRunResult(
     public const string Failed = "Failed";
 }
 
+/// <summary>
+/// The MSP file a division's lines come from: the last one applied. WrittenAt is the file's write time on the share,
+/// in the server's local time (Melbourne), as the sync records it.
+/// </summary>
+public sealed record MspFileApplied(string FileName, DateTime WrittenAt);
+
 /// <summary>One buyer's figure for one bucket of a day. Cards are Kind "Card" with the card's name as the bucket.</summary>
 public sealed record DailyCountRow(string Buyer, string Kind, string Bucket, int Count)
 {
@@ -45,8 +51,11 @@ public sealed record DailyTotal(DateOnly Day, string Kind, string Bucket, int Co
 /// </summary>
 public sealed class WorkbenchStore(string databasePath, int busyTimeoutSeconds = 5)
 {
-    /// <summary>1: first release. 2: Category entries say which views they are offered on (<see cref="CategoryView"/>).</summary>
-    public const int SchemaVersion = 2;
+    /// <summary>
+    /// 1: first release. 2: Category entries say which views they are offered on (<see cref="CategoryView"/>).
+    /// 3: the Feedback table (feedback and bugs raised from the Workbench, 2026-12-03).
+    /// </summary>
+    public const int SchemaVersion = 3;
 
     private readonly string _connectionString = new SqliteConnectionStringBuilder
     {
@@ -200,16 +209,37 @@ public sealed class WorkbenchStore(string databasePath, int busyTimeoutSeconds =
                 UpdatedBy     TEXT NOT NULL,
                 UpdatedUtc    TEXT NOT NULL,
                 PRIMARY KEY (Warehouse, Item));
+
+            -- Feedback and bugs raised from the Workbench (schema 3). Context is the JSON the page sent with it.
+            CREATE TABLE IF NOT EXISTS Feedback (
+                Id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                CreatedUtc TEXT NOT NULL,
+                CreatedBy  TEXT NOT NULL,
+                Role       TEXT NOT NULL,
+                Kind       TEXT NOT NULL,
+                Text       TEXT NOT NULL,
+                Context    TEXT,
+                Status     TEXT NOT NULL,
+                StatusBy   TEXT,
+                StatusUtc  TEXT,
+                Response   TEXT);
             """);
 
         var version = connection.ExecuteScalar<int?>("SELECT MAX(Version) FROM SchemaInfo;");
         if (version is null)
+        {
             connection.Execute("INSERT INTO SchemaInfo (Version) VALUES (@SchemaVersion);", new { SchemaVersion });
-        else if (version > SchemaVersion)
+            return;
+        }
+
+        if (version > SchemaVersion)
             throw new InvalidOperationException(
                 $"Workbench database {databasePath} is schema version {version}; this build knows only up to {SchemaVersion}.");
-        else if (version < 2)
+        if (version < 2)
             UpgradeToVersion2(connection);
+        if (version < 3)
+            // The Feedback table was created above; only the version moves, so an older build refuses the file.
+            connection.Execute("UPDATE SchemaInfo SET Version = 3;");
     }
 
     /// <summary>
@@ -319,7 +349,7 @@ public sealed class WorkbenchStore(string databasePath, int busyTimeoutSeconds =
         var rows = connection.Query<StoredLineRow>($"""
             SELECT l.LineKey, l.MoOrder, l.MoStartDate, l.Item, l.Description, l.Supplier, l.Customer, l.Buyer,
                    l.Type, l.Status, l.BuyStatus, l.ReqQty, l.QtyShort, l.PlannedDate, l.PoLine, l.ClosedDate,
-                   e.Category, e.Details, e.PlannersNotes, e.UpdatedBy, e.UpdatedUtc
+                   l.LeadTimeDays, e.Category, e.Details, e.PlannersNotes, e.UpdatedBy, e.UpdatedUtc
             {from}
             WHERE {filter}
             ORDER BY {order}
@@ -366,6 +396,7 @@ public sealed class WorkbenchStore(string databasePath, int busyTimeoutSeconds =
         public string? PlannedDate { get; set; }
         public string? PoLine { get; set; }
         public string? ClosedDate { get; set; }
+        public long? LeadTimeDays { get; set; }
         public string? Category { get; set; }
         public string? Details { get; set; }
         public string? PlannersNotes { get; set; }
@@ -376,7 +407,8 @@ public sealed class WorkbenchStore(string databasePath, int busyTimeoutSeconds =
             LineKey, MoOrder, ParseDay(MoStartDate), Item, Description, Supplier, Customer, Buyer, Type, Status, BuyStatus,
             ReqQty is null ? null : (decimal)ReqQty, QtyShort is null ? null : (decimal)QtyShort,
             ParseDay(PlannedDate), PoLine, ParseDay(ClosedDate),
-            new LineEntryRecord(Category, Details, PlannersNotes, UpdatedBy, UpdatedUtc));
+            new LineEntryRecord(Category, Details, PlannersNotes, UpdatedBy, UpdatedUtc),
+            LeadTimeDays is null ? null : (int)LeadTimeDays);
 
         private static DateOnly? ParseDay(string? text) =>
             text is null ? null : DateOnly.ParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture);
@@ -581,6 +613,111 @@ public sealed class WorkbenchStore(string databasePath, int busyTimeoutSeconds =
             new { division });
     }
 
+    /// <summary>The division's last applied MSP file, or null if it has never synced. Skipped and failed runs don't count.</summary>
+    public MspFileApplied? LastAppliedFile(string division)
+    {
+        using var connection = Open();
+        var row = connection.QuerySingleOrDefault<AppliedFileRow>(
+            "SELECT FileName, FileWrittenAt FROM SyncRun WHERE Division = @division AND Result = 'Applied' ORDER BY Id DESC LIMIT 1;",
+            new { division });
+        return row is null
+            ? null
+            : new MspFileApplied(row.FileName, DateTime.ParseExact(row.FileWrittenAt, "yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture));
+    }
+
+    private sealed record AppliedFileRow(string FileName, string FileWrittenAt);
+
+    // ---- Feedback ------------------------------------------------------------------------------
+
+    private const string FeedbackColumns =
+        "Id, CreatedUtc, CreatedBy, Role, Kind, Text, Context, Status, StatusBy, StatusUtc, Response";
+
+    /// <summary>Stores a new item and returns it as stored.</summary>
+    public FeedbackItem AddFeedback(DateTime createdUtc, string createdBy, string role, string kind, string text,
+        string? context, string status)
+    {
+        using var connection = Open();
+        var id = connection.ExecuteScalar<long>("""
+            INSERT INTO Feedback (CreatedUtc, CreatedBy, Role, Kind, Text, Context, Status)
+            VALUES (@createdUtc, @createdBy, @role, @kind, @text, @context, @status);
+            SELECT last_insert_rowid();
+            """, new { createdUtc = Stamp(createdUtc), createdBy, role, kind, text, context, status });
+        return GetFeedback(connection, id)!;
+    }
+
+    /// <summary>Items newest first, optionally only one status and only one person's (account compared without case).</summary>
+    public IReadOnlyList<FeedbackItem> ListFeedback(string? status, string? createdBy)
+    {
+        using var connection = Open();
+        return connection.Query<FeedbackRow>($"""
+            SELECT {FeedbackColumns} FROM Feedback
+             WHERE (@status IS NULL OR Status = @status)
+               AND (@createdBy IS NULL OR CreatedBy = @createdBy COLLATE NOCASE)
+             ORDER BY CreatedUtc DESC, Id DESC;
+            """, new { status, createdBy }).Select(r => r.ToItem()).ToList();
+    }
+
+    public FeedbackItem? GetFeedback(long id)
+    {
+        using var connection = Open();
+        return GetFeedback(connection, id);
+    }
+
+    /// <summary>Sets the status, and the answer when one is given; null when there is no such item.</summary>
+    public FeedbackItem? UpdateFeedbackStatus(long id, string status, string? response, string by, DateTime atUtc)
+    {
+        using var connection = Open();
+        var changed = connection.Execute("""
+            UPDATE Feedback SET Status = @status, Response = COALESCE(@response, Response), StatusBy = @by, StatusUtc = @at
+             WHERE Id = @id;
+            """, new { id, status, response, by, at = Stamp(atUtc) });
+        return changed == 0 ? null : GetFeedback(connection, id);
+    }
+
+    private static FeedbackItem? GetFeedback(SqliteConnection connection, long id) =>
+        connection.QuerySingleOrDefault<FeedbackRow>($"SELECT {FeedbackColumns} FROM Feedback WHERE Id = @id;", new { id })
+            ?.ToItem();
+
+    /// <summary>Reads back a time written by <see cref="Stamp"/> as UTC.</summary>
+    private static DateTime ParseStamp(string text) =>
+        DateTime.ParseExact(text, "yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal);
+
+    private sealed class FeedbackRow
+    {
+        public long Id { get; set; }
+        public string CreatedUtc { get; set; } = "";
+        public string CreatedBy { get; set; } = "";
+        public string Role { get; set; } = "";
+        public string Kind { get; set; } = "";
+        public string Text { get; set; } = "";
+        public string? Context { get; set; }
+        public string Status { get; set; } = "";
+        public string? StatusBy { get; set; }
+        public string? StatusUtc { get; set; }
+        public string? Response { get; set; }
+
+        public FeedbackItem ToItem() => new(Id, ParseStamp(CreatedUtc), CreatedBy, Role, Kind, Text, Context, Status, StatusBy,
+            StatusUtc is null ? null : ParseStamp(StatusUtc), Response);
+    }
+
+    /// <summary>
+    /// The PO lines on the division's open lines, whoever's they are: POs MSP already allocated, so not "raised since the
+    /// file". Values not in the PO.line.sub form are left out.
+    /// </summary>
+    public IReadOnlySet<PoLineRef> PoLinesOnOpenLines(string division)
+    {
+        using var connection = Open();
+        var values = connection.Query<string>(
+            "SELECT DISTINCT PoLine FROM Line WHERE Division = @division AND ClosedDate IS NULL AND PoLine IS NOT NULL;",
+            new { division });
+        var lines = new HashSet<PoLineRef>();
+        foreach (var value in values)
+            if (PoLineRef.TryParse(value, out var reference))
+                lines.Add(reference);
+        return lines;
+    }
+
     /// <summary>Records a sync that didn't change any line (skipped or failed).</summary>
     public void RecordRun(SyncRunResult result, DateTime fileWrittenAt, DateOnly runDate, DateTime startedUtc, DateTime finishedUtc)
     {
@@ -654,9 +791,93 @@ public sealed class WorkbenchStore(string databasePath, int busyTimeoutSeconds =
             toClose.Select(key => new { Day = day, Division = division, LineKey = key }),
             transaction);
 
+        CarryPoNotes(connection, transaction, division, finishedUtc);
+
         transaction.Commit();
         return result;
     }
+
+    /// <summary>
+    /// Carries notes written on PO lines (<c>PO|</c> keys, from the Open PO actions tab or a PO-only row) onto the open MSP
+    /// lines that now name those PO lines, in every division. Run at start, so the lines that already name a noted PO line
+    /// on the day the tabs were folded get its note. Returns how many MSP lines received one; a second run finds none.
+    /// </summary>
+    public int CarryPoNotesToMspLines(DateTime nowUtc)
+    {
+        using var connection = Open();
+        using var transaction = connection.BeginTransaction();
+        var carried = CarryPoNotes(connection, transaction, division: null, nowUtc);
+        transaction.Commit();
+        return carried;
+    }
+
+    /// <summary>
+    /// Copies each noted PO line's entry to the open MSP lines naming that PO line which have no entry row at all. A line
+    /// whose own entry exists, even one cleared on purpose, is never touched. The copy keeps who wrote the note and when;
+    /// the history records the carry, by the Workbench, at <paramref name="nowUtc"/>. The <c>PO|</c> entry stays, so the
+    /// note is back if the PO line becomes PO-only again.
+    /// </summary>
+    /// <param name="division">One division, or null for all.</param>
+    internal static int CarryPoNotes(SqliteConnection connection, SqliteTransaction transaction, string? division, DateTime nowUtc)
+    {
+        var bare = connection.Query<(string Division, string LineKey, string PoLine)>("""
+            SELECT l.Division, l.LineKey, l.PoLine FROM Line l
+             WHERE l.ClosedDate IS NULL AND l.IsMoHeader = 0 AND l.PoLine IS NOT NULL
+               AND (@division IS NULL OR l.Division = @division)
+               AND NOT EXISTS (SELECT 1 FROM LineEntry e WHERE e.Division = l.Division AND e.LineKey = l.LineKey);
+            """, new { division }, transaction).ToList();
+        if (bare.Count == 0) return 0;
+
+        var notes = connection.Query<CarriedNote>($"""
+            SELECT Division, LineKey, Category, Details, PlannersNotes, UpdatedBy, UpdatedUtc FROM LineEntry
+             WHERE LineKey LIKE '{PoActionKey.Prefix}%' AND (@division IS NULL OR Division = @division)
+               AND (Category IS NOT NULL OR Details IS NOT NULL OR PlannersNotes IS NOT NULL);
+            """, new { division }, transaction)
+            .ToDictionary(n => (n.Division, n.LineKey));
+
+        var carried = 0;
+        foreach (var line in bare)
+        {
+            if (!PoLineRef.TryParse(line.PoLine, out var reference)
+                || !notes.TryGetValue((line.Division, PoActionKey.For(reference)), out var note))
+                continue;
+
+            connection.Execute("""
+                INSERT INTO LineEntry (Division, LineKey, Category, Details, PlannersNotes, UpdatedBy, UpdatedUtc)
+                VALUES (@Division, @LineKey, @Category, @Details, @PlannersNotes, @UpdatedBy, @UpdatedUtc);
+                """,
+                new
+                {
+                    line.Division, line.LineKey, note.Category, note.Details, note.PlannersNotes, note.UpdatedBy,
+                    note.UpdatedUtc,
+                },
+                transaction);
+
+            var changedBy = $"Workbench (carried from {note.LineKey})";
+            var fields = new (EntryField Field, string? Value)[]
+            {
+                (EntryField.Category, note.Category), (EntryField.Details, note.Details),
+                (EntryField.PlannersNotes, note.PlannersNotes),
+            };
+            connection.Execute("""
+                INSERT INTO EntryChange (Division, LineKey, Field, OldValue, NewValue, ChangedBy, ChangedUtc)
+                VALUES (@Division, @LineKey, @Field, NULL, @NewValue, @ChangedBy, @ChangedUtc);
+                """,
+                fields.Where(f => f.Value is not null).Select(f => new
+                {
+                    line.Division, line.LineKey, Field = f.Field.ToString(), NewValue = f.Value, ChangedBy = changedBy,
+                    ChangedUtc = Stamp(nowUtc),
+                }),
+                transaction);
+            carried++;
+        }
+
+        return carried;
+    }
+
+    private sealed record CarriedNote(
+        string Division, string LineKey, string? Category, string? Details, string? PlannersNotes, string? UpdatedBy,
+        string? UpdatedUtc);
 
     private static long InsertRun(SqliteConnection connection, SqliteTransaction? transaction, SyncRunResult result,
         DateTime fileWrittenAt, DateOnly runDate, DateTime startedUtc, DateTime finishedUtc) =>

@@ -83,11 +83,13 @@ public sealed class WorkbenchEntriesController(
             Search: Blank(request.Search), IncludeGone: request.IncludeGone, Sort: sort,
             Descending: request.Descending, Page: request.Page, PageSize: request.PageSize, All: request.All);
 
-        var result = await rows.GetRowsAsync(who, query, okNg, request.Refresh, card, cancellationToken).ConfigureAwait(false);
+        var result = await rows.GetRowsAsync(who, query, okNg, request.Refresh, card, request.IncludePoOnly, cancellationToken)
+            .ConfigureAwait(false);
 
         var (page, pageSize) = ListPaging.Reported(query.All, query.EffectivePage, query.EffectivePageSize, result.Total);
         return Ok(new RowsResponse(result.Rows.Select(ToDto).ToList(), result.Total, page, pageSize,
-            result.LiveAvailable, HttpContext.TraceIdentifier));
+            result.LiveAvailable, HttpContext.TraceIdentifier, MspFileOf(request.Division.Trim()), result.NewPosChecked,
+            result.PoOnlyIncluded));
     }
 
     /// <summary>
@@ -209,8 +211,12 @@ public sealed class WorkbenchEntriesController(
             result.Cards.ToDictionary(c => ToCamel(c.Key.ToString()), c => c.Value),
             result.Backlog.Select(b => new BuyerBacklogDto(
                 b.Buyer, b.OpenLines, b.NoPo, b.OverdueToOrder, b.Ng, b.AwaitingConfirmation, b.NotUpdated)).ToList(),
-            result.LiveAvailable, HttpContext.TraceIdentifier));
+            result.LiveAvailable, HttpContext.TraceIdentifier, MspFileOf(request.Division.Trim()), result.NewPosChecked));
     }
+
+    /// <summary>The MSP file the division's lines come from, so the page can say how old the daily columns are.</summary>
+    private MspFileDto? MspFileOf(string division) =>
+        store!.LastAppliedFile(division) is { } file ? new MspFileDto(file.FileName, file.WrittenAt) : null;
 
     /// <summary>
     /// The Dashboard trend: the daily figures recorded at each sync over the last N weeks, for what the caller may see.
@@ -302,10 +308,18 @@ public sealed class WorkbenchEntriesController(
             l.Buyer, l.Type, l.Status, l.BuyStatus, l.ReqQty, l.QtyShort, l.PlannedDate, l.PoLine, l.ClosedDate,
             ToDto(l.Entry), new LiveDto(row.Live.ToString(), row.PoStatus, row.Eta, row.RequestedDate),
             row.OkNg?.ToString().ToUpperInvariant(),
-            row.PoAction is { } action
-                ? new MspRowPoActionDto(action.Action.ActionCode, PoActionMenu.NameOf(action.Action.ActionCode),
-                    action.Action.NewRequiredDate, action.Action.ReportAm, action.OtherMrpEntries)
-                : null);
+            row.PoAction is { } action ? ToDto(action) : null,
+            row.RaisedSinceFile is { } raised ? new RaisedPoDto(raised.Ref.ToString(), raised.Status, raised.Entered) : null,
+            row.PoCancelled,
+            row.Kind.ToString());
+    }
+
+    private static MspRowPoActionDto ToDto(PoActionRow row)
+    {
+        var a = row.Action;
+        return new MspRowPoActionDto(a.ActionCode, PoActionMenu.NameOf(a.ActionCode), a.NewRequiredDate, a.ReportAm,
+            row.OtherMrpEntries, a.Warehouse, a.OrderQty, a.ReceivedQty, a.Status, a.OrderSent, a.RequestedDate,
+            a.ConfirmedDate, a.DevConfirmDate, a.Buyer, a.Supplier, a.SupplierName, a.WorkingDays, a.MrpActionMessage);
     }
 
     private static LineEntryDto ToDto(LineEntryRecord? entry) =>

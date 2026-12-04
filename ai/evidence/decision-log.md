@@ -217,3 +217,119 @@
   file). The store schema is now 2: a build before this one refuses to open an upgraded store.
 - **Reversibility:** Partly. The server still accepts the old filter parameters, so the portal could go back to
   server paging. The schema 2 column stays; an older build would need it removed by hand.
+
+## 2026-12-03: The Workbench names the MSP file its daily columns come from
+
+- **Date:** 3 December 2026
+- **Context:** Ruwani's team saw "Unconfirmed PO" next to a PO action that had already moved on. MSP's Buy status is
+  `MITPLO.MOSTAT = 20` in the 05:30 file; the PO action is read live from MOVEX (`IBCODT`, `IBPUSL`, `MONNDT`), so a
+  confirmation entered after 05:30 shows in one and not the other until the next morning.
+- **Decision (change 1 of the vault reply `reviews/2026-12-02-email-to-ruwani-buy-status-...`):**
+  - Rows and summary responses carry `mspFile` (file name and written time) from the last applied `SyncRun` of the
+    division; null when none.
+  - The portal states the file time under the MSP lines, and marks ◷ the columns and the cards that come from the file
+    (No PO, Overdue to order, Gone from MSP).
+  - "Buy status" is labelled "Last MSP Status" on screen and in the download. The API field keeps its name.
+- **Alternatives rejected:**
+  - Re-running the PHP MSP during the day: it recalculates everything for one line, runs in the CORP domain, and is
+    built as a mailer.
+- **Follow-up, planned and not built:**
+  - Live corrections on top of the file: a PO raised since the file (status 15–74); a PO cancelled during the day.
+    Status 99 is buyer-confirmed as cancelled on 2026-12-03, and UAT found a line linked to such a PO that could show OK.
+  - Status-15 POs on screen as "Not yet sent".
+  - Recorded in docs 01, 02 and 04. Built the same day; see the next entry.
+- **Consequences:** buyers who filtered or pivoted on the download's "Status" column see it renamed.
+- **Reversibility:** Yes. The response field is additive and the labels are text.
+
+## 2026-12-03: The Workbench corrects the morning file for POs raised, cancelled or not yet sent
+
+- **Date:** 3 December 2026
+- **Context:** the follow-up of the previous entry. In UAT, MO 9122798 was linked by the morning file to a PO cancelled
+  later that day; the line stayed out of No PO and could show OK from the cancelled line's old confirmed date. A PO a
+  buyer raises during the day stays "No purchase order" until the next file. A released PO not yet sent (status 15) was
+  in no list.
+- **Decision:**
+  - `SupplyChainRules:CancelledStatuses` (["99"]): a cancelled PO line has no ETA, is NG whatever its Category, and
+    counts in No PO (Hector: the buyer's next step is the same, raise a PO). Overdue to order tests it with today plus
+    the line's lead time in weekdays, as MSP does for a no-PO line.
+  - A No PO line (or one whose PO is cancelled) shows the first PO raised for its item in the division since the file
+    was written (`MPHEAD.IARGDT` + `IARGTM`), unless that PO line is on a stored line. The line then leaves No PO and
+    Overdue to order. Matching by item is no looser than MSP's own matching (`dbmovex.php:1244`).
+  - The open PO lines read (`PoActionQueries.Open`) takes status 15–74, with status 15 as `NOT_SENT` ahead of every rule
+    of the report. The portal's supplier report download leaves those lines out, so it stays the report's 20–74.
+  - The PO-raised check reuses that read (cached 60 s) rather than a new query. When it cannot be read, the responses say
+    `newPosChecked: false` and the two cards are the file's view.
+- **Alternatives rejected:**
+  - A separate "Cancelled PO" card: the buyer's action is the same as for No PO (Hector).
+  - Matching by MO's warehouse: the stored line has no warehouse, and MSP does not match by warehouse either.
+  - A new DB2 query for POs raised today: the open PO lines read already joins `MPHEAD` and is cached for the division.
+- **Consequences:** No PO and Overdue to order now change during the day, so they lose the ◷ daily mark. One PO raised
+  for an item takes every No PO line of that item out of the card until the next file says which MO it covers. The
+  summary now reads the open PO lines too (one cached read per division). The daily trend is still written straight
+  after the morning sync.
+- **Assumption:** the AS/400 entry time and the MSP file time are both Melbourne local time.
+- **Reversibility:** Yes. Empty `CancelledStatuses` turns the first off; the rest is additive response fields.
+
+## 2026-12-04: Feedback and bugs are raised and followed inside the Workbench
+
+- **Date:** 4 December 2026
+- **Context:** Hector (2026-11-30) asked for a form inside the module and a list with a status per item. Comments came
+  by e-mail and chat. UAT, including testers on test accounts, needs one channel.
+- **Decision:**
+  - A `Feedback` table in the Workbench store (schema 3), behind `POST`, `GET` and `PATCH .../workbench/feedback`.
+    Any role raises an item, and everyone sees every item. Only managers (IT through `pur-admin`) change the status
+    (new, in-progress, fixed, wont-fix, answered) and answer.
+  - The page attaches a small JSON context: the tab, the list, the division, up to 10 line keys, and the browser. It
+    is shown to the person before sending, and capped at 2,000 characters by the server. Identity comes from the
+    sign-in headers, never the form.
+  - The SM-Portal audit records the kind, id and status of each write. It never records the text, the context or the
+    answer.
+  - "Report a problem with these lines" sits on the MSP lines bulk bar, not a per-row menu, because the grid has no
+    row menu and the bulk bar already acts on ticked rows.
+- **Alternatives rejected:**
+  - E-mail to IT support: nothing tracks the status, and the reporter can't see the answer.
+  - An external tracker (GitHub issues, Jira): business users have no accounts, and test accounts couldn't use it.
+  - Keeping items private to the reporter: the team is small and duplicates are useful to see.
+- **Consequences:**
+  - The store goes to schema 3. An older build refuses the file, so rolling back past this release restores the
+    pre-deploy copy (runbook 7f.1).
+  - Free text from users is stored in the Workbench store, under the same backup and access as entries.
+- **Reversibility:** Yes, by fixing forward. The table is additive. Removing the feature means hiding the button and
+  tab; the stored items stay.
+- **Amended the same day (Hector):**
+  - **Constructive wording:** Issue, Improvement, Question; statuses Done and Not planned for `fixed` and `wont-fix`.
+    The stored codes are unchanged.
+  - **Build versions:** every item carries the page, portal and Reporting-Service versions. Health now reports
+    `version` (`BuildVersion.cs`). See SM-Portal decision 008.
+
+## 2026-12-04: Open PO actions are folded into MSP lines; a PO line's note follows it
+
+- **Date:** 4 December 2026
+- **Context:** Ruwani's feedback (2026-12-02) asked for two tabs. A PO line on an MSP line showed in two places, each
+  with its own note. Hector decided on 2026-12-02 that the Open PO actions tab goes: actions show on MSP lines, and PO
+  lines on no MSP line show in the MSP tab as "PO only" rows.
+- **Decision:**
+  - `GET rows` takes `includePoOnly`. It adds the open PO lines (status 15–74) whose PO line is on no open MSP line,
+    after the MSP lines, keyed `PO|<po>.<line>.<sub>`, with `kind` `PoOnly`. They follow the role scope by the PO
+    line's buyer, and the buyer, search and category filters. Cards, OK/NG and the Type filter stay about MSP lines.
+  - The open PO lines are read once per request for both uses. When they can't be read, `poOnlyIncluded` is false
+    and the MSP lines still come back.
+  - **Note carry:** a `PO|` note is copied to an open MSP line naming that PO line, if the MSP line has no entry row.
+    It runs at every sync, in the sync's transaction, and once at start. The copy keeps the author and time; the
+    history records `Workbench (carried from PO|…)`. The `PO|` entry is kept.
+  - MSP lines accept the Open PO category codes as well as the MSP ones, pending Q9.
+  - `poAction` carries the supplier report's remaining columns, so the portal can build that download from the MSP tab.
+- **Alternatives rejected:**
+  - **Moving the `PO|` note** instead of copying it: the PO line can become PO-only again when MSP reallocates it,
+    and the note would be lost.
+  - **Overwriting an MSP line's own note,** or filling one cleared on purpose: someone's choice on the MSP line wins.
+  - **A one-off migration script:** PO-only lines get linked to MOs by later files too, so the carry has to run at
+    every sync anyway.
+  - **Calling `po-actions` for the download:** it would ignore the MSP tab's filters, and its notes are the `PO|` ones,
+    not the MSP lines' current ones.
+- **Consequences:**
+  - The MSP list with PO-only rows reads every line, as with an OK/NG filter. There is no fast stored-page path.
+  - The coverage count planned first (the PO-only share) wasn't run: this session cannot reach MOVEX. It shows in
+    UAT as the number of PO-only rows.
+- **Reversibility:** Yes. The flag is opt-in, the response fields are additive, and the carried notes are ordinary
+  entries with history.

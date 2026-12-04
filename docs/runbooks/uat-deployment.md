@@ -8,7 +8,7 @@
 | **IIS Sub-Application** | `/reporting` |
 | **Environment** | UAT (`ASPNETCORE_ENVIRONMENT=UAT`) |
 | **Reviewing Agents** | developer-dotnet · validator-iis-deploy · developer-integration · architect-system-design |
-| **Last Updated** | 2026-11-25 (Section 7d: PPW planned buys, Open PO actions, Workbench database schema 2) |
+| **Last Updated** | 2026-12-03 (Section 7e: live corrections to the MSP file, `CancelledStatuses`) |
 
 ---
 
@@ -140,9 +140,20 @@ When `ASPNETCORE_ENVIRONMENT=UAT` is active, `appsettings.UAT.json` is merged on
 
 ## Section 4: Build and Publish
 
+**Publish with the release script.** The number is stamped at build time, so it cannot be changed after the deploy.
+The script:
+- asks for a release number when the build needs one, and refuses uncommitted work;
+- publishes to `publish/`;
+- checks the stamp;
+- tags the commit locally.
+
+See [release-versioning.md](release-versioning.md).
+
 ```powershell
 # From project root on developer machine
-dotnet publish src/Reporting.Api -c Release -o publish/
+.\scripts\Release.ps1 publish
+# By hand, if the script can't run (set the number first, from a clean tree):
+# dotnet publish src/Reporting.Api -c Release -o publish/
 ```
 
 **Verify the publish output contains:**
@@ -860,6 +871,80 @@ and Open PO actions: each loads its whole list, and the Category dropdown offers
 
 ---
 
+## Section 7e: Live corrections to the MSP file (release of 2026-12-03)
+
+The MSP lines now show a PO cancelled in MOVEX, a PO raised since the morning file, and POs not yet sent (status 15).
+See `docs/supply-chain/01-workbench-msp-lines.md`, "Corrections to the morning file". No schema change.
+
+### 7e.1 Add `CancelledStatuses` to the environment's appsettings file
+
+In the same file as `SupplyChainRules` today (7c.3 explains which file the pool loads), next to `NoEtaStatuses`:
+
+```json
+"SupplyChainRules": {
+  "OkCategory": "Received",
+  "NoEtaStatuses": [ "20" ],
+  "CancelledStatuses": [ "99" ],
+  "ManagerOnlyBuyerCodes": [ "PRGMGRD01", "PRGMGRL01" ]
+}
+```
+
+Without it a cancelled PO is not recognised: the line keeps the old confirmed date and can show OK. Nothing fails, so
+check it is there.
+
+### 7e.2 Check
+
+```powershell
+Invoke-RestMethod -Headers $h "$base/rows?division=D&pageSize=5" | Select-Object liveAvailable, newPosChecked, mspFile
+# Expected: liveAvailable True; newPosChecked True; mspFile with this morning's file
+
+Invoke-RestMethod -Headers $h "$base/po-actions?division=D&actions=NOT_SENT&pageSize=5" | Select-Object total
+# Expected: a small number (released POs B2B has not sent yet); 0 is possible
+```
+
+| What you see | Meaning | First action |
+|---|---|---|
+| `newPosChecked: False`, `liveAvailable: True` | The open PO lines read failed while the PO line read worked. | The log line "Open PO lines could not be read"; 7d.3. |
+| A line whose PO is cancelled still shows OK | `CancelledStatuses` is missing from the file the pool loads. | 7e.1. |
+
+---
+
+## Section 7f: Feedback and bugs, Workbench schema 3 (release of 2026-12-04)
+
+A Feedback button and tab in the Supply Chain module (`docs/supply-chain/08-feedback.md`). No new settings.
+
+### 7f.1 The data file upgrades itself
+
+On the first start, the service upgrades `supplychain.db` from schema 2 to schema 3 by adding an empty `Feedback`
+table. Nothing else changes, and there is nothing to run by hand. Take the 6.2 copy of the file first as usual: an
+older build refuses a schema-3 file and logs `… is schema version 3; this build knows only up to 2`. Rolling back past
+this release therefore means restoring that copy (Section 8, Step 2b), and feedback raised since the deploy is lost.
+
+### 7f.2 Check
+
+```powershell
+Invoke-RestMethod -Headers $h "$base/feedback" | Select-Object @{n='items';e={$_.items.Count}}, statuses
+# Expected: items 0 on the first deploy; statuses new, in-progress, fixed, wont-fix, answered
+
+Invoke-RestMethod "https://srxwebapp1/reporting/api/v1/health" | Select-Object status, version
+# Expected: version "1.0.0+<commit>", the commit of the build you deployed (git log -1 --format=%h)
+```
+
+The SM-Portal footer shows the page's build, for example `v0.2.0 (4af23a7)`. **"local changes" there means the
+frontend was built from uncommitted work;** rebuild from a clean tree before UAT. The feedback panel's "Sent with it"
+lists the page, portal and Reporting-Service builds side by side.
+
+Then, **after SM-Portal is deployed**, open Supply Chain. Click **Feedback or a problem**, send a test item, and
+check it appears in the Feedback tab. As a manager, set it to `answered` with a short answer. The SM-Portal audit log
+shows two `supplychain/feedback` events, with the kind and id but no text.
+
+| What you see | Meaning | First action |
+|---|---|---|
+| 503 `WORKBENCH_NOT_CONFIGURED` on feedback only | The pool runs a build without the feedback controller's registration. | Check the deployed build. |
+| Workbench calls fail and the log has the schema-version line | An older build is running against the upgraded file. | 7f.1. |
+
+---
+
 ## Section 8: Rollback Procedure
 
 Use this procedure if smoke tests fail and the issue cannot be resolved quickly.
@@ -882,10 +967,11 @@ $backupPath = "C:\Deployments\Reporting\ReportingService_YYYYMMDD_HHmm"
 Write-Host "IIS physical path swapped to: $backupPath"
 ```
 
-**Step 2b — Only when rolling back past the Workbench release of 2026-11-25: restore the data file**
+**Step 2b — Only when rolling back past a Workbench schema upgrade (releases of 2026-11-25 and 2026-12-04): restore the data file**
 
-That release upgrades `supplychain.db` to schema 2, which older builds refuse (Section 7d.1). Put back the copy taken
-in 6.2. Buyers' Workbench entries made since the deploy are lost, so prefer fixing forward when you can.
+Those releases upgrade `supplychain.db` to schema 2 (Section 7d.1) and schema 3 (Section 7f.1), which older builds
+refuse. Put back the copy taken in 6.2. Buyers' Workbench entries and feedback made since the deploy are lost, so
+prefer fixing forward when you can.
 
 ```powershell
 $dbPath = "E:\data\supplychain.db"                    # ← WorkbenchSync:DatabasePath
@@ -914,6 +1000,7 @@ Complete before marking UAT deployment as done.
 | Agent | Responsibility in This Deployment | Sign-Off |
 |---|---|---|
 | **developer-dotnet** | Build clean (zero warnings), `web.config` ASPNETCORE_ENVIRONMENT=UAT verified, `appsettings.UAT.json` present in publish output | [ ] |
+| **developer-dotnet** | `/api/v1/health` `version` is the release number and commit you meant to deploy; `.\scripts\Release.ps1 confirm` passed and pushed the tag `v<number>` ([release-versioning.md](release-versioning.md)) | [ ] |
 | **validator-iis-deploy** | App pool No Managed Code + idle timeout=0, only one pool assigned to `/reporting`, CONTENTROOT present, smoke tests Steps 1–5 passed | [ ] |
 | **validator-iis-deploy** | `ReportingService-ExchangeRateSync` scheduled task registered, `State=Ready`, forced run returned `LastTaskResult=0` (Section 7b) | [ ] |
 | **developer-integration** | `/api/v1/health/data-sources` shows both IBM i DB2 and SQL Server DW healthy | [ ] |
