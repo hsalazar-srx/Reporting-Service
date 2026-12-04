@@ -165,6 +165,36 @@ Verdict, from that evidence:
   Only the Planner role can write it (`SupplyChainPermissions`), and that role has no AD group yet. Decision (Hector,
   2026-11-25): **keep it on every list** for now.
 
+## Who last changed each field (2026-12-04)
+
+Ruwani's feedback (2026-12-02) asked for "last updated" per field: a line's single "Updated" stamp says nothing about
+whether a Category set three weeks ago is still current when someone added a Details line today.
+
+- **Stored per field.** `LineEntry` keeps who last changed Category, Details and Planners Notes, and when (schema 4).
+  A save stamps only the fields it changes. The line's own `UpdatedBy` / `UpdatedUtc` stays: it is the last change of
+  any field.
+- **Filled once from the history.** The upgrade takes each field's latest `EntryChange` row. A field with no history
+  has no stamp.
+- **Clearing a field stamps it,** so the list can say who emptied it.
+- **A carried note keeps its stamps** (doc [09](09-two-tabs.md)): the author, not the carry.
+- **API:** each `entry` carries `categoryUpdated`, `detailsUpdated` and `plannersNotesUpdated`, each `{ by, utc }` or
+  null.
+- **On screen (SM-Portal):** "updated 04 Dec" under each field that holds text, in the person's own time zone (the
+  year is added when it is not this year), with who and when on hover. An empty field shows nothing, even one that was cleared; the history has that.
+
+Why stored columns, not the latest history row read on every load: the lists read about 10,000 entries a time, and a
+carried note's history row names the Workbench, not the person who wrote it.
+
+The weekly colours of slice 7d (amber for a value from before this week's Monday, green for one changed this week) will
+read these stamps.
+
+## Plan orders and POs told apart (2026-12-04)
+
+The same feedback found plan orders and POs easy to confuse: both are 7-digit MOVEX numbers. Decision (Hector,
+2026-12-02): no MOVEX change; the Workbench labels them. A PPW plan order shows a grey **PLO** in front, an MSP line's
+PO line a blue **PO**. Only the screen shows the label: downloads, sorting, filters and search use the bare number.
+Nothing changes in Reporting-Service.
+
 ## The Category menu, per list
 
 Decision (Hector, 2026-11-25): there is one menu, and each entry says which lists it is offered on (`msp`, `ppw`,

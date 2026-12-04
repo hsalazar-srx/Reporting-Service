@@ -54,8 +54,17 @@ public sealed class WorkbenchStore(string databasePath, int busyTimeoutSeconds =
     /// <summary>
     /// 1: first release. 2: Category entries say which views they are offered on (<see cref="CategoryView"/>).
     /// 3: the Feedback table (feedback and bugs raised from the Workbench, 2026-12-03).
+    /// 4: LineEntry keeps who last changed each field and when, filled once from EntryChange (2026-12-04).
     /// </summary>
-    public const int SchemaVersion = 3;
+    public const int SchemaVersion = 4;
+
+    /// <summary>The per-field stamp columns schema 4 adds to LineEntry, with the field each belongs to.</summary>
+    private static readonly (string Field, string By, string Utc)[] FieldStampColumns =
+    [
+        (nameof(EntryField.Category), "CategoryUpdatedBy", "CategoryUpdatedUtc"),
+        (nameof(EntryField.Details), "DetailsUpdatedBy", "DetailsUpdatedUtc"),
+        (nameof(EntryField.PlannersNotes), "PlannersNotesUpdatedBy", "PlannersNotesUpdatedUtc"),
+    ];
 
     private readonly string _connectionString = new SqliteConnectionStringBuilder
     {
@@ -152,6 +161,13 @@ public sealed class WorkbenchStore(string databasePath, int busyTimeoutSeconds =
                 PlannersNotes TEXT,
                 UpdatedBy     TEXT NOT NULL,
                 UpdatedUtc    TEXT NOT NULL,
+                -- Who last changed each field, and when (schema 4). The two columns above are the line's last change.
+                CategoryUpdatedBy       TEXT,
+                CategoryUpdatedUtc      TEXT,
+                DetailsUpdatedBy        TEXT,
+                DetailsUpdatedUtc       TEXT,
+                PlannersNotesUpdatedBy  TEXT,
+                PlannersNotesUpdatedUtc TEXT,
                 PRIMARY KEY (Division, LineKey));
 
             CREATE TABLE IF NOT EXISTS EntryChange (
@@ -240,6 +256,39 @@ public sealed class WorkbenchStore(string databasePath, int busyTimeoutSeconds =
         if (version < 3)
             // The Feedback table was created above; only the version moves, so an older build refuses the file.
             connection.Execute("UPDATE SchemaInfo SET Version = 3;");
+        if (version < 4)
+            UpgradeToVersion4(connection);
+    }
+
+    /// <summary>
+    /// Schema 4 keeps who last changed each field. The columns are added to an existing LineEntry and filled from each
+    /// field's latest EntryChange row of the same division and line, which is who changed it last. A field with no history
+    /// keeps no stamp. Runs in one transaction with the version change, so a later save is never overwritten by it.
+    /// </summary>
+    private static void UpgradeToVersion4(SqliteConnection connection)
+    {
+        using var transaction = connection.BeginTransaction();
+
+        var columns = connection.Query<string>("SELECT name FROM pragma_table_info('LineEntry');", transaction: transaction)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var (_, by, utc) in FieldStampColumns)
+            foreach (var column in new[] { by, utc }.Where(c => !columns.Contains(c)))
+                connection.Execute($"ALTER TABLE LineEntry ADD COLUMN {column} TEXT;", transaction: transaction);
+
+        // Column names are this class's constants; the field name is a bound parameter.
+        foreach (var (field, by, utc) in FieldStampColumns)
+            connection.Execute($"""
+                UPDATE LineEntry SET
+                    {by} = (SELECT c.ChangedBy FROM EntryChange c
+                             WHERE c.Division = LineEntry.Division AND c.LineKey = LineEntry.LineKey AND c.Field = @field
+                             ORDER BY c.Id DESC LIMIT 1),
+                    {utc} = (SELECT c.ChangedUtc FROM EntryChange c
+                             WHERE c.Division = LineEntry.Division AND c.LineKey = LineEntry.LineKey AND c.Field = @field
+                             ORDER BY c.Id DESC LIMIT 1);
+                """, new { field }, transaction);
+
+        connection.Execute("UPDATE SchemaInfo SET Version = 4;", transaction: transaction);
+        transaction.Commit();
     }
 
     /// <summary>
@@ -349,7 +398,9 @@ public sealed class WorkbenchStore(string databasePath, int busyTimeoutSeconds =
         var rows = connection.Query<StoredLineRow>($"""
             SELECT l.LineKey, l.MoOrder, l.MoStartDate, l.Item, l.Description, l.Supplier, l.Customer, l.Buyer,
                    l.Type, l.Status, l.BuyStatus, l.ReqQty, l.QtyShort, l.PlannedDate, l.PoLine, l.ClosedDate,
-                   l.LeadTimeDays, e.Category, e.Details, e.PlannersNotes, e.UpdatedBy, e.UpdatedUtc
+                   l.LeadTimeDays, e.Category, e.Details, e.PlannersNotes, e.UpdatedBy, e.UpdatedUtc,
+                   e.CategoryUpdatedBy, e.CategoryUpdatedUtc, e.DetailsUpdatedBy, e.DetailsUpdatedUtc,
+                   e.PlannersNotesUpdatedBy, e.PlannersNotesUpdatedUtc
             {from}
             WHERE {filter}
             ORDER BY {order}
@@ -402,12 +453,24 @@ public sealed class WorkbenchStore(string databasePath, int busyTimeoutSeconds =
         public string? PlannersNotes { get; set; }
         public string? UpdatedBy { get; set; }
         public string? UpdatedUtc { get; set; }
+        public string? CategoryUpdatedBy { get; set; }
+        public string? CategoryUpdatedUtc { get; set; }
+        public string? DetailsUpdatedBy { get; set; }
+        public string? DetailsUpdatedUtc { get; set; }
+        public string? PlannersNotesUpdatedBy { get; set; }
+        public string? PlannersNotesUpdatedUtc { get; set; }
 
         public WorkbenchLine ToLine() => new(
             LineKey, MoOrder, ParseDay(MoStartDate), Item, Description, Supplier, Customer, Buyer, Type, Status, BuyStatus,
             ReqQty is null ? null : (decimal)ReqQty, QtyShort is null ? null : (decimal)QtyShort,
             ParseDay(PlannedDate), PoLine, ParseDay(ClosedDate),
-            new LineEntryRecord(Category, Details, PlannersNotes, UpdatedBy, UpdatedUtc),
+            new StoredEntry
+            {
+                Category = Category, Details = Details, PlannersNotes = PlannersNotes, UpdatedBy = UpdatedBy,
+                UpdatedUtc = UpdatedUtc, CategoryUpdatedBy = CategoryUpdatedBy, CategoryUpdatedUtc = CategoryUpdatedUtc,
+                DetailsUpdatedBy = DetailsUpdatedBy, DetailsUpdatedUtc = DetailsUpdatedUtc,
+                PlannersNotesUpdatedBy = PlannersNotesUpdatedBy, PlannersNotesUpdatedUtc = PlannersNotesUpdatedUtc,
+            }.ToRecord(),
             LeadTimeDays is null ? null : (int)LeadTimeDays);
 
         private static DateOnly? ParseDay(string? text) =>
@@ -458,14 +521,13 @@ public sealed class WorkbenchStore(string databasePath, int busyTimeoutSeconds =
         // SQLite allows 32,766 parameters; a division's open PO lines are a few thousand, so chunks of 900 stay far below.
         foreach (var chunk in lineKeys.Distinct(StringComparer.Ordinal).Chunk(900))
         {
-            var rows = connection.Query<(string LineKey, string? Category, string? Details, string? PlannersNotes,
-                string? UpdatedBy, string? UpdatedUtc)>("""
-                SELECT LineKey, Category, Details, PlannersNotes, UpdatedBy, UpdatedUtc
+            var rows = connection.Query<StoredEntry>($"""
+                SELECT LineKey, {StoredEntry.Columns}
                   FROM LineEntry
                  WHERE Division = @division AND LineKey IN @keys;
                 """, new { division, keys = chunk });
             foreach (var r in rows)
-                found[r.LineKey] = new LineEntryRecord(r.Category, r.Details, r.PlannersNotes, r.UpdatedBy, r.UpdatedUtc);
+                found[r.LineKey] = r.ToRecord();
         }
         return found;
     }
@@ -828,8 +890,8 @@ public sealed class WorkbenchStore(string databasePath, int busyTimeoutSeconds =
             """, new { division }, transaction).ToList();
         if (bare.Count == 0) return 0;
 
-        var notes = connection.Query<CarriedNote>($"""
-            SELECT Division, LineKey, Category, Details, PlannersNotes, UpdatedBy, UpdatedUtc FROM LineEntry
+        var notes = connection.Query<StoredEntry>($"""
+            SELECT Division, LineKey, {StoredEntry.Columns} FROM LineEntry
              WHERE LineKey LIKE '{PoActionKey.Prefix}%' AND (@division IS NULL OR Division = @division)
                AND (Category IS NOT NULL OR Details IS NOT NULL OR PlannersNotes IS NOT NULL);
             """, new { division }, transaction)
@@ -839,21 +901,14 @@ public sealed class WorkbenchStore(string databasePath, int busyTimeoutSeconds =
         foreach (var line in bare)
         {
             if (!PoLineRef.TryParse(line.PoLine, out var reference)
-                || !notes.TryGetValue((line.Division, PoActionKey.For(reference)), out var note))
+                || !notes.TryGetValue((line.Division, PoActionKey.For(reference)), out var stored))
                 continue;
 
-            connection.Execute("""
-                INSERT INTO LineEntry (Division, LineKey, Category, Details, PlannersNotes, UpdatedBy, UpdatedUtc)
-                VALUES (@Division, @LineKey, @Category, @Details, @PlannersNotes, @UpdatedBy, @UpdatedUtc);
-                """,
-                new
-                {
-                    line.Division, line.LineKey, note.Category, note.Details, note.PlannersNotes, note.UpdatedBy,
-                    note.UpdatedUtc,
-                },
-                transaction);
+            // The whole entry, each field's stamp included: who wrote the note, not the carry.
+            var note = stored.ToRecord();
+            connection.Execute(StoredEntry.Upsert, StoredEntry.Parameters(line.Division, line.LineKey, note), transaction);
 
-            var changedBy = $"Workbench (carried from {note.LineKey})";
+            var changedBy = $"Workbench (carried from {stored.LineKey})";
             var fields = new (EntryField Field, string? Value)[]
             {
                 (EntryField.Category, note.Category), (EntryField.Details, note.Details),
@@ -874,10 +929,6 @@ public sealed class WorkbenchStore(string databasePath, int busyTimeoutSeconds =
 
         return carried;
     }
-
-    private sealed record CarriedNote(
-        string Division, string LineKey, string? Category, string? Details, string? PlannersNotes, string? UpdatedBy,
-        string? UpdatedUtc);
 
     private static long InsertRun(SqliteConnection connection, SqliteTransaction? transaction, SyncRunResult result,
         DateTime fileWrittenAt, DateOnly runDate, DateTime startedUtc, DateTime finishedUtc) =>

@@ -127,8 +127,7 @@ public sealed class WorkbenchLiveRowsController(
             a.MrpActionMessage, listed.Row.OtherMrpEntries, ToDto(listed.Entry));
     }
 
-    private static LineEntryDto ToDto(LineEntryRecord entry) =>
-        new(entry.Category, entry.Details, entry.PlannersNotes, entry.UpdatedBy, entry.UpdatedUtc);
+    private static LineEntryDto ToDto(LineEntryRecord entry) => LineEntryDto.From(entry);
 
     /// <summary>An enum name, any case. A number ("1") is not a name, and neither is a value outside the enum.</summary>
     private static bool TryReadName<TEnum>(string text, out TEnum value) where TEnum : struct, Enum =>

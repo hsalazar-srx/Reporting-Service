@@ -23,9 +23,29 @@ public sealed record EntryUpdateRequest(
     string? PlannersNotes,
     Dictionary<string, string?>? Expected);
 
-/// <summary>A line's entry. Fields are null until someone sets them.</summary>
+/// <summary>
+/// A line's entry. Fields are null until someone sets them. UpdatedBy and UpdatedUtc are the line's last change;
+/// CategoryUpdated, DetailsUpdated and PlannersNotesUpdated say who last changed that field and when (null when nobody
+/// has, or not since the field history began).
+/// </summary>
 public sealed record LineEntryDto(
-    string? Category, string? Details, string? PlannersNotes, string? UpdatedBy, string? UpdatedUtc);
+    string? Category, string? Details, string? PlannersNotes, string? UpdatedBy, string? UpdatedUtc,
+    FieldStampDto? CategoryUpdated = null, FieldStampDto? DetailsUpdated = null, FieldStampDto? PlannersNotesUpdated = null)
+{
+    public static LineEntryDto From(Reporting.Infrastructure.Domains.SupplyChain.Workbench.LineEntryRecord? entry) =>
+        entry is null
+            ? new LineEntryDto(null, null, null, null, null)
+            : new LineEntryDto(entry.Category, entry.Details, entry.PlannersNotes, entry.UpdatedBy, entry.UpdatedUtc,
+                FieldStampDto.From(entry.CategoryUpdated), FieldStampDto.From(entry.DetailsUpdated),
+                FieldStampDto.From(entry.PlannersNotesUpdated));
+}
+
+/// <summary>Who last changed a field, and when (UTC, yyyy-MM-ddTHH:mm:ss).</summary>
+public sealed record FieldStampDto(string By, string Utc)
+{
+    public static FieldStampDto? From(Reporting.Infrastructure.Domains.SupplyChain.Workbench.FieldStamp? stamp) =>
+        stamp is null ? null : new FieldStampDto(stamp.By, stamp.Utc);
+}
 
 /// <param name="Status">"Saved", or "NoChange" when every value already matched.</param>
 /// <param name="Entry">The line's entry after the request.</param>

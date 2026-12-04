@@ -947,6 +947,18 @@ public sealed class WorkbenchRowsServiceTests : IDisposable
     }
 
     [Fact]
+    public void TheCarry_KeepsEachFieldsAuthorAndTime()
+    {
+        NoteOnPoLine(PoOnlyKey, "Supplier says 12 Dec");
+
+        Load(Line("ITEM9", "BUYER1", "5309000.1.0"));
+
+        var entry = _store.ReadEntries(Division, ["9118010|ITEM9|1"])["9118010|ITEM9|1"];
+        entry.DetailsUpdated.Should().Be(new FieldStamp(@"SRXGLOBAL\amanager", WorkbenchStore.Stamp(Now)));
+        entry.CategoryUpdated.Should().BeNull();
+    }
+
+    [Fact]
     public void TheCarry_IsRecordedInTheHistory_AsTheWorkbench()
     {
         NoteOnPoLine(PoOnlyKey, "Supplier says 12 Dec");
