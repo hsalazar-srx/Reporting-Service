@@ -301,3 +301,35 @@
     The stored codes are unchanged.
   - **Build versions:** every item carries the page, portal and Reporting-Service versions. Health now reports
     `version` (`BuildVersion.cs`). See SM-Portal decision 008.
+
+## 2026-12-04: Open PO actions are folded into MSP lines; a PO line's note follows it
+
+- **Date:** 4 December 2026
+- **Context:** Ruwani's feedback (2026-12-02) asked for two tabs. A PO line on an MSP line showed in two places, each
+  with its own note. Hector decided on 2026-12-02 that the Open PO actions tab goes: actions show on MSP lines, and PO
+  lines on no MSP line show in the MSP tab as "PO only" rows.
+- **Decision:**
+  - `GET rows` takes `includePoOnly`. It adds the open PO lines (status 15–74) whose PO line is on no open MSP line,
+    after the MSP lines, keyed `PO|<po>.<line>.<sub>`, with `kind` `PoOnly`. They follow the role scope by the PO
+    line's buyer, and the buyer, search and category filters. Cards, OK/NG and the Type filter stay about MSP lines.
+  - The open PO lines are read once per request for both uses. When they can't be read, `poOnlyIncluded` is false
+    and the MSP lines still come back.
+  - **Note carry:** a `PO|` note is copied to an open MSP line naming that PO line, if the MSP line has no entry row.
+    It runs at every sync, in the sync's transaction, and once at start. The copy keeps the author and time; the
+    history records `Workbench (carried from PO|…)`. The `PO|` entry is kept.
+  - MSP lines accept the Open PO category codes as well as the MSP ones, pending Q9.
+  - `poAction` carries the supplier report's remaining columns, so the portal can build that download from the MSP tab.
+- **Alternatives rejected:**
+  - **Moving the `PO|` note** instead of copying it: the PO line can become PO-only again when MSP reallocates it,
+    and the note would be lost.
+  - **Overwriting an MSP line's own note,** or filling one cleared on purpose: someone's choice on the MSP line wins.
+  - **A one-off migration script:** PO-only lines get linked to MOs by later files too, so the carry has to run at
+    every sync anyway.
+  - **Calling `po-actions` for the download:** it would ignore the MSP tab's filters, and its notes are the `PO|` ones,
+    not the MSP lines' current ones.
+- **Consequences:**
+  - The MSP list with PO-only rows reads every line, as with an OK/NG filter. There is no fast stored-page path.
+  - The coverage count planned first (the PO-only share) wasn't run: this session cannot reach MOVEX. It shows in
+    UAT as the number of PO-only rows.
+- **Reversibility:** Yes. The flag is opt-in, the response fields are additive, and the carried notes are ordinary
+  entries with history.

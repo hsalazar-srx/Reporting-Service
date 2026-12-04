@@ -36,22 +36,28 @@ public sealed class WorkbenchRowsService(
     private readonly TimeProvider _time = time ?? TimeProvider.System;
 
     /// <param name="card">Only the lines of this card (see <see cref="Cards"/>); like an OK/NG filter, it reads every line first.</param>
+    /// <param name="includePoOnly">
+    /// Also the PO-only rows (<see cref="RowKind.PoOnly"/>), after the MSP lines. Like an OK/NG filter, it reads every
+    /// line first. Cards and the OK/NG filter are about MSP lines, so with either there are none.
+    /// </param>
     public async Task<RowsResult> GetRowsAsync(
         SupplyChainCaller caller, LineQuery query, OkNg? okNgFilter, bool refresh = false, Card? card = null,
-        CancellationToken cancellationToken = default)
+        bool includePoOnly = false, CancellationToken cancellationToken = default)
     {
-        if (okNgFilter is null && card is null && !query.All)
+        if (okNgFilter is null && card is null && !query.All && !includePoOnly)
         {
             var scoped = query with { OwnerCodes = OwnerCodesFor(caller) };
             var page = store.QueryLines(scoped);
-            var (rows, available, newPosChecked) = await JoinAsync(query.Division, page.Lines, refresh, cancellationToken)
-                .ConfigureAwait(false);
-            return new RowsResult(rows, page.Total, available, newPosChecked);
+            var (rows, available, view) = await JoinAsync(query.Division, page.Lines, refresh, readOpenPos: false,
+                cancellationToken).ConfigureAwait(false);
+            return new RowsResult(rows, page.Total, available, view.Checked);
         }
 
         // The Gone card is the one place gone lines are wanted whatever the caller asked for.
-        var all = await LoadAllAsync(caller, card == Card.Gone ? query with { IncludeGone = true } : query, refresh,
-            cancellationToken).ConfigureAwait(false);
+        var withPoOnly = includePoOnly && card is null && okNgFilter is null;
+        var (all, openPos) = await LoadAllAndOpenPosAsync(caller,
+            card == Card.Gone ? query with { IncludeGone = true } : query, refresh, withPoOnly, cancellationToken)
+            .ConfigureAwait(false);
 
         // A filter that needs MOVEX's answer cannot be applied without it, and is not guessed.
         var needsLive = okNgFilter is not null || (card is { } chosen && Cards.NeedsLive(chosen));
@@ -62,8 +68,11 @@ public sealed class WorkbenchRowsService(
             .Where(r => card is null || Cards.Matches(card.Value, r, context))
             .Where(r => okNgFilter is null || r.OkNg == okNgFilter)
             .ToList();
+        var poOnlyIncluded = withPoOnly && openPos.Actions is not null;
+        if (poOnlyIncluded) matching.AddRange(PoOnlyRows(caller, query, openPos.Actions!));
+
         return new RowsResult(ListPaging.Take(matching, query.All, query.EffectivePage, query.EffectivePageSize),
-            matching.Count, all.LiveAvailable, all.NewPosChecked);
+            matching.Count, all.LiveAvailable, all.NewPosChecked, poOnlyIncluded);
     }
 
     /// <summary>
@@ -71,31 +80,74 @@ public sealed class WorkbenchRowsService(
     /// are replaced by the caller's role, so a caller cannot widen their own view.
     /// </summary>
     public async Task<LoadedRows> LoadAllAsync(
-        SupplyChainCaller caller, LineQuery query, bool refresh, CancellationToken cancellationToken = default)
+        SupplyChainCaller caller, LineQuery query, bool refresh, CancellationToken cancellationToken = default) =>
+        (await LoadAllAndOpenPosAsync(caller, query, refresh, readOpenPos: false, cancellationToken).ConfigureAwait(false)).Rows;
+
+    private async Task<(LoadedRows Rows, OpenPoView OpenPos)> LoadAllAndOpenPosAsync(
+        SupplyChainCaller caller, LineQuery query, bool refresh, bool readOpenPos, CancellationToken cancellationToken)
     {
         var scoped = query with { OwnerCodes = OwnerCodesFor(caller) };
         var all = store.QueryAllLines(scoped);
-        var (rows, available, newPosChecked) = await JoinAsync(query.Division, all.Lines, refresh, cancellationToken)
+        var (rows, available, view) = await JoinAsync(query.Division, all.Lines, refresh, readOpenPos, cancellationToken)
             .ConfigureAwait(false);
-        return new LoadedRows(rows, available, newPosChecked);
+        return (new LoadedRows(rows, available, view.Checked), view);
     }
 
     /// <summary>
     /// The lines joined with their PO line as MOVEX holds it, then with the division's open PO lines: the supplier
     /// report's action, and the PO raised since the file. The two MOVEX reads run side by side (one after the other
-    /// made a cold whole list take about 3 s, 2026-11-25), and the open PO lines are read only when a line needs them.
+    /// made a cold whole list take about 3 s, 2026-11-25). The open PO lines are read only when a line needs them, or
+    /// when <paramref name="readOpenPos"/> asks for them (the PO-only rows).
     /// </summary>
-    private async Task<(IReadOnlyList<WorkbenchRow> Rows, bool LiveAvailable, bool NewPosChecked)> JoinAsync(
-        string division, IReadOnlyList<WorkbenchLine> lines, bool refresh, CancellationToken cancellationToken)
+    private async Task<(IReadOnlyList<WorkbenchRow> Rows, bool LiveAvailable, OpenPoView OpenPos)> JoinAsync(
+        string division, IReadOnlyList<WorkbenchLine> lines, bool refresh, bool readOpenPos, CancellationToken cancellationToken)
     {
-        var openPos = NeedsOpenPos(lines)
+        var openPos = readOpenPos || NeedsOpenPos(lines)
             ? ReadOpenPosAsync(division, refresh, cancellationToken)
             : Task.FromResult(poActions is null ? OpenPoView.NotRead : OpenPoView.NothingToCheck);
         var (found, available) = await LookUpAsync(lines, refresh, cancellationToken).ConfigureAwait(false);
         var view = await openPos.ConfigureAwait(false);
 
         var rows = lines.Select(l => WithOpenPos(Join(l, found, available), view)).ToList();
-        return (rows, available, view.Checked);
+        return (rows, available, view);
+    }
+
+    /// <summary>
+    /// The division's open PO lines that are on no open MSP line, as rows, scoped and filtered as the MSP lines are.
+    /// Their status and dates come from the same read as their action, and their ETA follows the MSP rows' rule. They
+    /// have no MO, so no OK/NG and no MSP type: a Type filter leaves them all out.
+    /// </summary>
+    private IEnumerable<WorkbenchRow> PoOnlyRows(
+        SupplyChainCaller caller, LineQuery query, IReadOnlyDictionary<PoLineRef, PoActionRow> actions)
+    {
+        if (query.Type is not null) return [];
+
+        var onMspLines = store.PoLinesOnOpenLines(query.Division);
+        var shown = actions.Values
+            .Where(r => !onMspLines.Contains(r.Action.Ref))
+            .Where(r => LiveRowScope.CanSee(caller, r.Action.Buyer))
+            .Where(r => query.Buyer is null || LiveRowScope.Same(r.Action.Buyer, query.Buyer))
+            .Where(r => LiveRowScope.Matches(query.Search,
+                [r.Action.Ref.ToString(), r.Action.Item, r.Action.ItemDescription, r.Action.Supplier, r.Action.SupplierName,
+                    r.Action.Warehouse]))
+            .OrderBy(r => r.Action.Ref.Po, StringComparer.Ordinal).ThenBy(r => r.Action.Ref.Line).ThenBy(r => r.Action.Ref.Sub)
+            .ToList();
+
+        var entries = store.ReadEntries(query.Division, shown.Select(r => r.Action.Key).ToList());
+        return shown
+            .Select(r => PoOnlyRow(r, entries.GetValueOrDefault(r.Action.Key) ?? LiveRowScope.NoEntry))
+            .Where(r => query.Category is null || LiveRowScope.Same(r.Line.Entry.Category, query.Category));
+    }
+
+    private WorkbenchRow PoOnlyRow(PoActionRow row, LineEntryRecord entry)
+    {
+        var a = row.Action;
+        var line = new WorkbenchLine(a.Key, MoOrder: string.Empty, MoStartDate: null, a.Item, a.ItemDescription, a.Supplier,
+            Customer: null, a.Buyer, Type: null, Status: null, BuyStatus: null, ReqQty: null, QtyShort: null,
+            PlannedDate: null, a.Ref.ToString(), ClosedDate: null, entry);
+        var confirmed = a.ConfirmedDate is { } date ? date.Year * 10000 + date.Month * 100 + date.Day : 0;
+        return new WorkbenchRow(line, LiveData.Found, a.Status, policy.EtaFor(a.Status, confirmed),
+            a.RequestedDate, OkNg: null, PoAction: row, Kind: RowKind.PoOnly);
     }
 
     /// <summary>

@@ -27,6 +27,14 @@ public static class CategoryView
         : PoActionKey.TryParse(lineKey, out _) ? Po
         : Msp;
 
+    /// <summary>
+    /// The views whose entries a row takes. An MSP line also takes the Open PO codes: the Open PO actions tab was folded
+    /// into MSP lines (two tabs, 2026-12-04), so a PO action is worked on its MSP line. This is the plan's default for
+    /// question Q9 to purchasing; the screen offers those codes only on lines with a PO action.
+    /// </summary>
+    public static IReadOnlyList<string> AcceptedFor(string? lineKey) =>
+        ForLineKey(lineKey) is var view && view == Msp ? [Msp, Po] : [view];
+
     /// <summary>How a refusal names the view to a person.</summary>
     public static string Describe(string view) => view switch
     {

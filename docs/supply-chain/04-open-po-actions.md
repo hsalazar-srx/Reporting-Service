@@ -133,10 +133,12 @@ L 2,653 (872 Deferred).
 
 ## Rows in the Workbench
 
-- Key: `PO|<po>.<line>.<sub>`.
-- When the PO line is already on an MSP row, the action shows on that row; otherwise the PO line is a row of its own.
-- Type filter value: Open PO actions. Download in the action report's layout.
-- Notes and details: a store table keyed by PO line, like `LineEntry`, with the same history.
+Since 2026-12-04 these lines have no tab of their own; see [09](09-two-tabs.md).
+- When the PO line is on an MSP line, the action shows on that line.
+- Otherwise it is a "PO only" row in the MSP lines tab, key `PO|<po>.<line>.<sub>`.
+- Notes are kept per key in `LineEntry`, with the same history. A `PO|` note is carried onto the MSP line once the
+  file links the PO line to an MO.
+- The report's layout is downloaded from the MSP lines tab.
 
 ## Build outline (tests first)
 

@@ -10,7 +10,7 @@ when they apply.
 ## Unreleased
 
 Supply Chain Workbench, wave 1 (branches `feat/workbench-msp-freshness`, `feat/workbench-live-corrections`,
-`feat/workbench-feedback`).
+`feat/workbench-feedback`, `feat/workbench-two-tabs`).
 
 - **Rows and summary name the MSP file they come from** (`mspFile`).
 - **Live corrections to the morning file:**
@@ -18,6 +18,11 @@ Supply Chain Workbench, wave 1 (branches `feat/workbench-msp-freshness`, `feat/w
   - POs raised since the file are reported (`poRaisedSinceFile`, `newPosChecked`);
   - open PO lines include status 15 as `NOT_SENT`.
 - **Feedback endpoints:** `POST`, `GET` and `PATCH .../workbench/feedback`.
+- **Two tabs:**
+  - `GET rows?includePoOnly=true` adds PO-only rows (`kind`, `poOnlyIncluded`);
+  - `poAction` carries the supplier report's columns;
+  - MSP lines accept the Open PO category codes;
+  - a PO line's note is carried to the MSP line that names it, at each sync and at start.
 - **Health reports the build:** `version`, as `1.0.0+<commit>`.
 - **New setting:** `SupplyChainRules:CancelledStatuses ["99"]` in the deployed appsettings (runbook 7e.1).
 - **One-way:** the Workbench store is upgraded to schema 3 (runbook 7f.1).

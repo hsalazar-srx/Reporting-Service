@@ -16,6 +16,20 @@ public enum LiveData
     Unavailable,
 }
 
+/// <summary>What a row of the MSP lines list is.</summary>
+public enum RowKind
+{
+    /// <summary>A line of the MSP file.</summary>
+    Msp,
+
+    /// <summary>
+    /// An open PO line on no open MSP line: a stock buy, a PO for an MO outside MSP's range, or one MSP's first-in
+    /// first-out allocation left over (<c>dbmovex.php:1241-1281</c>). Shown since the Open PO actions tab was folded
+    /// into MSP lines (2026-12-04). Its key is <c>PO|po.line.sub</c>, so its notes are the Open PO actions tab's.
+    /// </summary>
+    PoOnly,
+}
+
 /// <summary>A stored MSP line joined with what MOVEX says about its PO now, and its OK/NG.</summary>
 /// <param name="Line">The stored line and its entry.</param>
 /// <param name="Live">Whether the MOVEX fields below are known.</param>
@@ -35,6 +49,10 @@ public enum LiveData
 /// written (<see cref="SinceFile"/>). Null otherwise, and when it could not be looked for.
 /// </param>
 /// <param name="PoCancelled">The PO line is at a cancelled status in MOVEX now (99).</param>
+/// <param name="Kind">
+/// An MSP line, or a PO-only row. A PO-only row's <see cref="Line"/> holds only what the PO line gives (item,
+/// description, supplier, buyer, PO line, note); it has no MO, so its OK/NG is null.
+/// </param>
 public sealed record WorkbenchRow(
     WorkbenchLine Line,
     LiveData Live,
@@ -44,7 +62,8 @@ public sealed record WorkbenchRow(
     OkNg? OkNg,
     PoActionRow? PoAction = null,
     RaisedPo? RaisedSinceFile = null,
-    bool PoCancelled = false);
+    bool PoCancelled = false,
+    RowKind Kind = RowKind.Msp);
 
 /// <param name="Rows">The requested page.</param>
 /// <param name="Total">Rows matching across all pages (after the OK/NG filter, if one was given).</param>
@@ -56,7 +75,12 @@ public sealed record WorkbenchRow(
 /// False when POs raised since the MSP file could not be looked for (the open PO lines could not be read, or are not
 /// configured): No PO and Overdue to order are then the file's view.
 /// </param>
-public sealed record RowsResult(IReadOnlyList<WorkbenchRow> Rows, int Total, bool LiveAvailable, bool NewPosChecked = false);
+/// <param name="PoOnlyIncluded">
+/// True when PO-only rows were asked for and the open PO lines could be read; false when not asked for, or when they
+/// are missing because the open PO lines could not be read.
+/// </param>
+public sealed record RowsResult(IReadOnlyList<WorkbenchRow> Rows, int Total, bool LiveAvailable, bool NewPosChecked = false,
+    bool PoOnlyIncluded = false);
 
 /// <summary>
 /// Every line a caller may see, joined with MOVEX. LiveAvailable is false when the PO lines could not be read;

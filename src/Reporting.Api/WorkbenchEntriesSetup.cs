@@ -114,8 +114,11 @@ public static class WorkbenchEntriesSetup
         {
             store.EnsureSchema();
             store.SeedCategories(CategoryMenu.Default);
-            logger.LogInformation("Workbench entry API ready ({Categories} categories on the menu)",
-                store.GetCategories().Count);
+            // Notes written on the Open PO actions tab follow their PO line onto the MSP line that names it (two tabs,
+            // 2026-12-04). Each sync carries them too; this covers the lines already linked on the day of the upgrade.
+            var carried = store.CarryPoNotesToMspLines(DateTime.UtcNow);
+            logger.LogInformation("Workbench entry API ready ({Categories} categories on the menu, {Carried} PO notes carried to MSP lines)",
+                store.GetCategories().Count, carried);
         }
         catch (Exception ex)
         {

@@ -16,6 +16,7 @@ This folder documents every feature of the module, built and planned. One docume
 | 6 | Supplier replies and MOVEX updates | Idea; needs decisions | [06-supplier-replies.md](06-supplier-replies.md) |
 | 7 | Spreadsheet-style lists; the shared columns and the Category menu per list | Built 2026-11-25 (branches) | [07-spreadsheet-lists-and-shared-columns.md](07-spreadsheet-lists-and-shared-columns.md) |
 | 8 | Feedback and bugs: a form in the module, a list with a status per item (also the UAT channel) | Built 2026-12-04 (branch) | [08-feedback.md](08-feedback.md) |
+| 9 | Two tabs: Open PO actions folded into MSP lines, PO-only rows, notes carried to MSP lines | Reporting-Service built 2026-12-04 (branch) | [09-two-tabs.md](09-two-tabs.md) |
 
 ---
 
@@ -44,7 +45,8 @@ store, with a history of every change. MOVEX is read-only from this module today
 | PPW planned buy (planned) | MOVEX `MPOPLP`, live | warehouse + item | On page load |
 | Open PO action (planned) | MOVEX `MPLINE` / `MPHEAD` / `MITPLO` / `CSYCAL`, live | PO.line.sub | On page load |
 
-An Open PO action whose PO line is already on an MSP row is shown on that row.
+An Open PO action whose PO line is already on an MSP row is shown on that row. Since 2026-12-04 the others are
+"PO only" rows in the MSP lines tab ([09](09-two-tabs.md)).
 
 ---
 
@@ -97,7 +99,7 @@ flowchart LR
 | Configuration | `appsettings.json` sections `WorkbenchSync`, `SupplyChainRules`, `WorkbenchLiveRead`, `PlannedBuys` (long-window customers only in the deployed file), `RateLimiting:WorkbenchPermitLimit` |
 | Data file | SQLite at `WorkbenchSync:DatabasePath`, schema 2 since 2026-11-25 ([07](07-spreadsheet-lists-and-shared-columns.md)), schema 3 (Feedback table) from the feedback build ([08](08-feedback.md)); upgraded on start, older builds refuse it |
 | UAT set-up | [runbooks/uat-deployment.md](../runbooks/uat-deployment.md) sections 7c (MSP lines, sync), 7d (PPW, Open PO, schema 2), 7e (live corrections) and 7f (feedback, schema 3); troubleshooting in [runbooks/TROUBLESHOOTING.md](../runbooks/TROUBLESHOOTING.md) |
-| Decisions | [ai/evidence/decision-log.md](../../ai/evidence/decision-log.md) (2026-11-09 rename, 2026-11-19 consolidation, 2026-11-25 spreadsheet lists and per-list menu, 2026-12-03 MSP file freshness, 2026-12-03 live corrections to the file, 2026-12-04 feedback in the module) |
+| Decisions | [ai/evidence/decision-log.md](../../ai/evidence/decision-log.md) (2026-11-09 rename, 2026-11-19 consolidation, 2026-11-25 spreadsheet lists and per-list menu, 2026-12-03 MSP file freshness, 2026-12-03 live corrections to the file, 2026-12-04 feedback in the module, 2026-12-04 two tabs) |
 | Portal | SM-Portal `src/Controllers/SupplyChainController.cs`, `src/Services/SupplyChainAccess.cs`, `frontend/src/components/supply-chain/` |
 | Verification queries (local, not in a repo) | `C:\Projects\MSP\context\DBSRV-discovery\07`, `12`, `13`, `14` `*.sql` |
 | Knowledge vault | design notes `reviews/2026-11-03-supply-chain-buyer-view-design-note.md`, `reviews/2026-11-19-supply-chain-workbench-adds-ppw-planned-buys-and-open-po-actions-design-note.md`; project `projects/purchasing-process-improvements.md` |

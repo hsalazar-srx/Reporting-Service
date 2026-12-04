@@ -86,6 +86,19 @@ public sealed class LiveRowEntryTests : LineEntryTestBase
     }
 
     [Fact]
+    public void AnMspLine_AlsoTakesTheOpenPoCodes_SinceTheirActionsMovedOntoMspLines()
+    {
+        // Two tabs (2026-12-04): an MSP line's PO action is worked on the MSP line, so the Open PO reason codes apply
+        // there too (plan Q9's default). A planned buy still takes only its own.
+        Store.AddCategory("Part On Allocation", null, [CategoryView.Po]);
+
+        Service().Update(Buyer(), Division, OwnLine, new EntryUpdate(Category: "Part On Allocation"))
+            .Status.Should().Be(EntryUpdateStatus.Saved);
+        Service().Update(Buyer(), Division, PpwKey, new EntryUpdate(Category: "Part On Allocation"), HeldBy(OwnBuyer))
+            .Status.Should().Be(EntryUpdateStatus.InvalidCategory);
+    }
+
+    [Fact]
     public void AnMspKey_StillUsesTheStoredLine_WhateverTheCallerSays()
     {
         // The Line table is the truth for MSP lines: a caller cannot pass its own buyer for one.

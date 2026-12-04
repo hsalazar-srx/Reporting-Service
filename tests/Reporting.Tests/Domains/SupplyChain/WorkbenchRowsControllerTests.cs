@@ -310,6 +310,63 @@ public sealed class WorkbenchRowsControllerTests : LineEntryTestBase
         summary.NewPosChecked.Should().BeTrue();
     }
 
+    // ---- two tabs: PO-only rows, and the supplier report's columns on MSP rows (2026-12-04) ----
+
+    private WorkbenchEntriesController ManagerWithActions(params PoAction[] actions)
+    {
+        var rows = new WorkbenchRowsService(Store, _movex, new OkNgPolicy(OkNgPolicyTests.Rules()), "100",
+            NullLogger<WorkbenchRowsService>.Instance,
+            poActions: new PoActionsService(Store, new FixedActions(actions), "100", NullLogger<PoActionsService>.Instance));
+        var controller = new WorkbenchEntriesController(Store, Service(), rows, new WorkbenchSummaryService(rows), Counts(rows))
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() },
+        };
+        controller.HttpContext.Request.Headers[SupplyChainCaller.UserHeader] = @"SRXGLOBAL\amanager";
+        controller.HttpContext.Request.Headers[SupplyChainCaller.RoleHeader] = "manager";
+        return controller;
+    }
+
+    [Fact]
+    public async Task Rows_IncludePoOnly_AddsTheOpenPoLinesOnNoMspLine_MarkedByKind()
+    {
+        var controller = ManagerWithActions(
+            PoActionTestData.Action("5308890", 1, 1, buyer: OwnBuyer, warehouse: "L01"),
+            PoActionTestData.Action("5309000", 1, 0, buyer: OwnBuyer, warehouse: "L01", item: "ITEM9"));
+
+        var without = Body<RowsResponse>(await controller.Rows(Req(LiveDivision, r => r.All = true)), 200);
+        var with = Body<RowsResponse>(await controller.Rows(Req(LiveDivision, r => { r.All = true; r.IncludePoOnly = true; })), 200);
+
+        without.Rows.Should().OnlyContain(r => r.Kind == "Msp");
+        without.PoOnlyIncluded.Should().BeFalse();
+        with.PoOnlyIncluded.Should().BeTrue();
+        var poOnly = with.Rows.Should().ContainSingle(r => r.Kind == "PoOnly").Subject;
+        poOnly.LineKey.Should().Be("PO|5309000.1.0");
+        poOnly.Item.Should().Be("ITEM9");
+        poOnly.OkNg.Should().BeNull();
+        poOnly.PoAction!.Action.Should().Be(PoActionCode.Defer);
+    }
+
+    [Fact]
+    public async Task Rows_ThePoActionCarriesTheSupplierReportsColumns_ForTheDownload()
+    {
+        var controller = ManagerWithActions(PoActionTestData.Action("5308890", 1, 1, buyer: OwnBuyer, warehouse: "L01"));
+
+        var body = Body<RowsResponse>(await controller.Rows(Req(LiveDivision, r => r.All = true)), 200);
+
+        var action = body.Rows.Single(r => r.Item == "ITEM1").PoAction!;
+        action.Warehouse.Should().Be("L01");
+        action.OrderQty.Should().Be(100m);
+        action.ReceivedQty.Should().Be(0m);
+        action.Status.Should().Be("35");
+        action.OrderSent.Should().Be(new DateOnly(2026, 10, 1));
+        action.RequestedDate.Should().Be(new DateOnly(2026, 12, 1));
+        action.ConfirmedDate.Should().Be(new DateOnly(2026, 12, 1));
+        action.Buyer.Should().Be(OwnBuyer);
+        action.Supplier.Should().Be("SUP01");
+        action.WorkingDays.Should().Be(10);
+        action.MrpActionMessage.Should().Be("B3");
+    }
+
     [Fact]
     public async Task Rows_WithoutTheOpenPoRead_SayTheNewPosWereNotChecked()
     {

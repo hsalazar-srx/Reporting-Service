@@ -791,9 +791,93 @@ public sealed class WorkbenchStore(string databasePath, int busyTimeoutSeconds =
             toClose.Select(key => new { Day = day, Division = division, LineKey = key }),
             transaction);
 
+        CarryPoNotes(connection, transaction, division, finishedUtc);
+
         transaction.Commit();
         return result;
     }
+
+    /// <summary>
+    /// Carries notes written on PO lines (<c>PO|</c> keys, from the Open PO actions tab or a PO-only row) onto the open MSP
+    /// lines that now name those PO lines, in every division. Run at start, so the lines that already name a noted PO line
+    /// on the day the tabs were folded get its note. Returns how many MSP lines received one; a second run finds none.
+    /// </summary>
+    public int CarryPoNotesToMspLines(DateTime nowUtc)
+    {
+        using var connection = Open();
+        using var transaction = connection.BeginTransaction();
+        var carried = CarryPoNotes(connection, transaction, division: null, nowUtc);
+        transaction.Commit();
+        return carried;
+    }
+
+    /// <summary>
+    /// Copies each noted PO line's entry to the open MSP lines naming that PO line which have no entry row at all. A line
+    /// whose own entry exists, even one cleared on purpose, is never touched. The copy keeps who wrote the note and when;
+    /// the history records the carry, by the Workbench, at <paramref name="nowUtc"/>. The <c>PO|</c> entry stays, so the
+    /// note is back if the PO line becomes PO-only again.
+    /// </summary>
+    /// <param name="division">One division, or null for all.</param>
+    internal static int CarryPoNotes(SqliteConnection connection, SqliteTransaction transaction, string? division, DateTime nowUtc)
+    {
+        var bare = connection.Query<(string Division, string LineKey, string PoLine)>("""
+            SELECT l.Division, l.LineKey, l.PoLine FROM Line l
+             WHERE l.ClosedDate IS NULL AND l.IsMoHeader = 0 AND l.PoLine IS NOT NULL
+               AND (@division IS NULL OR l.Division = @division)
+               AND NOT EXISTS (SELECT 1 FROM LineEntry e WHERE e.Division = l.Division AND e.LineKey = l.LineKey);
+            """, new { division }, transaction).ToList();
+        if (bare.Count == 0) return 0;
+
+        var notes = connection.Query<CarriedNote>($"""
+            SELECT Division, LineKey, Category, Details, PlannersNotes, UpdatedBy, UpdatedUtc FROM LineEntry
+             WHERE LineKey LIKE '{PoActionKey.Prefix}%' AND (@division IS NULL OR Division = @division)
+               AND (Category IS NOT NULL OR Details IS NOT NULL OR PlannersNotes IS NOT NULL);
+            """, new { division }, transaction)
+            .ToDictionary(n => (n.Division, n.LineKey));
+
+        var carried = 0;
+        foreach (var line in bare)
+        {
+            if (!PoLineRef.TryParse(line.PoLine, out var reference)
+                || !notes.TryGetValue((line.Division, PoActionKey.For(reference)), out var note))
+                continue;
+
+            connection.Execute("""
+                INSERT INTO LineEntry (Division, LineKey, Category, Details, PlannersNotes, UpdatedBy, UpdatedUtc)
+                VALUES (@Division, @LineKey, @Category, @Details, @PlannersNotes, @UpdatedBy, @UpdatedUtc);
+                """,
+                new
+                {
+                    line.Division, line.LineKey, note.Category, note.Details, note.PlannersNotes, note.UpdatedBy,
+                    note.UpdatedUtc,
+                },
+                transaction);
+
+            var changedBy = $"Workbench (carried from {note.LineKey})";
+            var fields = new (EntryField Field, string? Value)[]
+            {
+                (EntryField.Category, note.Category), (EntryField.Details, note.Details),
+                (EntryField.PlannersNotes, note.PlannersNotes),
+            };
+            connection.Execute("""
+                INSERT INTO EntryChange (Division, LineKey, Field, OldValue, NewValue, ChangedBy, ChangedUtc)
+                VALUES (@Division, @LineKey, @Field, NULL, @NewValue, @ChangedBy, @ChangedUtc);
+                """,
+                fields.Where(f => f.Value is not null).Select(f => new
+                {
+                    line.Division, line.LineKey, Field = f.Field.ToString(), NewValue = f.Value, ChangedBy = changedBy,
+                    ChangedUtc = Stamp(nowUtc),
+                }),
+                transaction);
+            carried++;
+        }
+
+        return carried;
+    }
+
+    private sealed record CarriedNote(
+        string Division, string LineKey, string? Category, string? Details, string? PlannersNotes, string? UpdatedBy,
+        string? UpdatedUtc);
 
     private static long InsertRun(SqliteConnection connection, SqliteTransaction? transaction, SyncRunResult result,
         DateTime fileWrittenAt, DateOnly runDate, DateTime startedUtc, DateTime finishedUtc) =>
