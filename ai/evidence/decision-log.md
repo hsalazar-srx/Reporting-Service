@@ -333,3 +333,22 @@
     UAT as the number of PO-only rows.
 - **Reversibility:** Yes. The flag is opt-in, the response fields are additive, and the carried notes are ordinary
   entries with history.
+
+## 2026-12-04: Each entry field keeps who last changed it
+
+- **Date:** 4 December 2026
+- **Context:** Ruwani's feedback (2026-12-02) asked for "last updated" per field. A line had one stamp for all three
+  fields. The weekly colours planned next (slice 7d) need the same per-field date.
+- **Decision:**
+  - `LineEntry` gains who and when for each of Category, Details and Planners Notes (schema 4). A save stamps only the
+    fields it changes, a clear included.
+  - The upgrade fills the stamps once, from each field's latest `EntryChange` row, in the same transaction as the
+    version change.
+  - A note carried from a `PO|` key keeps its stamps.
+- **Alternatives rejected:**
+  - **Reading each field's latest `EntryChange` row on every load:** the MSP list reads about 10,000 entries at a time,
+    and a carried note's history row names the Workbench, not the author.
+  - **Stamping Category and Details only:** Planners Notes costs the same and keeps the three columns alike.
+- **Consequences:** the store goes to schema 4, so rolling back past this release restores the pre-deploy copy
+  (runbook 7g.1).
+- **Reversibility:** Yes, by fixing forward. The columns are additive.

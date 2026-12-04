@@ -322,10 +322,7 @@ public sealed class WorkbenchEntriesController(
             a.ConfirmedDate, a.DevConfirmDate, a.Buyer, a.Supplier, a.SupplierName, a.WorkingDays, a.MrpActionMessage);
     }
 
-    private static LineEntryDto ToDto(LineEntryRecord? entry) =>
-        entry is null
-            ? new LineEntryDto(null, null, null, null, null)
-            : new LineEntryDto(entry.Category, entry.Details, entry.PlannersNotes, entry.UpdatedBy, entry.UpdatedUtc);
+    private static LineEntryDto ToDto(LineEntryRecord? entry) => LineEntryDto.From(entry);
 
     private IActionResult NotConfigured() =>
         Error(503, "WORKBENCH_NOT_CONFIGURED", "The Workbench database is not configured on this server.");

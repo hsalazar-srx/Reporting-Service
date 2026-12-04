@@ -202,6 +202,8 @@ public sealed class WorkbenchRowsControllerTests : LineEntryTestBase
         first.MoStartDate.Should().Be(new DateOnly(2026, 11, 30));
         first.Entry.Category.Should().Be("Expediting");
         first.Entry.Details.Should().Be("chased");
+        first.Entry.CategoryUpdated.Should().Be(new FieldStampDto(@"SRXGLOBAL\abuyer01", WorkbenchStore.Stamp(Now)));
+        first.Entry.PlannersNotesUpdated.Should().BeNull();
         first.Live.State.Should().Be("Found");
         first.Live.PoStatus.Should().Be("35");
         first.Live.Eta.Should().Be(new DateOnly(2026, 11, 27));

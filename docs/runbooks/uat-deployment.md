@@ -945,6 +945,40 @@ shows two `supplychain/feedback` events, with the kind and id but no text.
 
 ---
 
+## Section 7g: Two tabs and per-field "last updated", Workbench schema 4 (release of 2026-12-04)
+
+The Open PO actions are folded into MSP lines (`docs/supply-chain/09-two-tabs.md`), and each entry field keeps who last
+changed it. No new settings.
+
+### 7g.1 What the first start does
+
+1. **Schema 3 → 4.** `LineEntry` gains six columns, two per field (Category, Details, Planners Notes): who last changed
+   it and when. They are filled once from `EntryChange`, each field's latest change. An older build refuses a schema-4
+   file (`… is schema version 4; this build knows only up to 3`), so a rollback past this release restores the 6.2
+   copy (Section 8, Step 2b).
+2. **Notes carried to MSP lines.** A note written on the Open PO actions tab is copied to the open MSP line that names
+   its PO line, when that MSP line has no entry. The start-up log line says how many:
+   `Workbench entry API ready (… categories on the menu, N PO notes carried to MSP lines)`. Each sync does the same for
+   lines the morning file links later. The history records each copy as `Workbench (carried from PO|…)`.
+
+### 7g.2 Check
+
+```powershell
+$r = Invoke-RestMethod -Headers $h "$base/rows?division=D&all=true&includePoOnly=true"
+$r | Select-Object total, poOnlyIncluded
+($r.rows | Group-Object kind | Select-Object Name, Count)
+# Expected: poOnlyIncluded True; kinds Msp and PoOnly. The PoOnly count is the coverage figure for doc 09; note it.
+($r.rows | Where-Object { $_.entry.category } | Select-Object -First 3).entry | Select-Object category, categoryUpdated
+# Expected: a by and utc on each categorised line that has history
+```
+
+| What you see | Meaning | First action |
+|---|---|---|
+| `poOnlyIncluded: False` | The open PO lines could not be read. | Same as `newPosChecked: False` (7e). |
+| No `kind` on rows | The pool runs an older build. | Check the deployed build. |
+
+---
+
 ## Section 8: Rollback Procedure
 
 Use this procedure if smoke tests fail and the issue cannot be resolved quickly.
@@ -969,8 +1003,8 @@ Write-Host "IIS physical path swapped to: $backupPath"
 
 **Step 2b — Only when rolling back past a Workbench schema upgrade (releases of 2026-11-25 and 2026-12-04): restore the data file**
 
-Those releases upgrade `supplychain.db` to schema 2 (Section 7d.1) and schema 3 (Section 7f.1), which older builds
-refuse. Put back the copy taken in 6.2. Buyers' Workbench entries and feedback made since the deploy are lost, so
+Those releases upgrade `supplychain.db` to schema 2 (Section 7d.1), schema 3 (Section 7f.1) and schema 4 (Section
+7g.1), which older builds refuse. Put back the copy taken in 6.2. Buyers' Workbench entries and feedback made since the deploy are lost, so
 prefer fixing forward when you can.
 
 ```powershell
