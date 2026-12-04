@@ -9,6 +9,8 @@ when they apply.
 
 ## Unreleased
 
+## 1.1.0 - 2026-12-04
+
 Supply Chain Workbench, wave 1 (branches `feat/workbench-msp-freshness`, `feat/workbench-live-corrections`,
 `feat/workbench-feedback`, `feat/workbench-two-tabs`, `feat/workbench-field-updated`).
 
