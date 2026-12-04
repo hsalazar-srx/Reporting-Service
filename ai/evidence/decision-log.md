@@ -296,3 +296,8 @@
   - Free text from users is stored in the Workbench store, under the same backup and access as entries.
 - **Reversibility:** Yes, by fixing forward. The table is additive. Removing the feature means hiding the button and
   tab; the stored items stay.
+- **Amended the same day (Hector):**
+  - **Constructive wording:** Issue, Improvement, Question; statuses Done and Not planned for `fixed` and `wont-fix`.
+    The stored codes are unchanged.
+  - **Build versions:** every item carries the page, portal and Reporting-Service versions. Health now reports
+    `version` (`BuildVersion.cs`). See SM-Portal decision 008.

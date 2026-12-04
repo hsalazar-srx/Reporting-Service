@@ -914,7 +914,14 @@ this release therefore means restoring that copy (Section 8, Step 2b), and feedb
 ```powershell
 Invoke-RestMethod -Headers $h "$base/feedback" | Select-Object @{n='items';e={$_.items.Count}}, statuses
 # Expected: items 0 on the first deploy; statuses new, in-progress, fixed, wont-fix, answered
+
+Invoke-RestMethod "https://srxwebapp1/reporting/api/v1/health" | Select-Object status, version
+# Expected: version "1.0.0+<commit>", the commit of the build you deployed (git log -1 --format=%h)
 ```
+
+The SM-Portal footer shows the page's build, for example `v0.2.0 (4af23a7)`. **"local changes" there means the
+frontend was built from uncommitted work;** rebuild from a clean tree before UAT. The feedback panel's "Sent with it"
+lists the page, portal and Reporting-Service builds side by side.
 
 Then, **after SM-Portal is deployed**, open Supply Chain. Click **Feedback or a problem**, send a test item, and
 check it appears in the Feedback tab. As a manager, set it to `answered` with a short answer. The SM-Portal audit log

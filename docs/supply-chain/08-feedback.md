@@ -12,9 +12,22 @@ That includes testers who sign in with a test account (`UAT\<name>`, see the REA
 
 | Where | What |
 |---|---|
-| **Feedback or a problem** button, in the context bar on every tab | Opens a side panel. The person picks Problem, Idea or Question, writes what happened, and sees **what is sent with it** before sending. |
-| **Report a problem with these lines**, in the MSP lines bulk bar (shown when lines are ticked) | The same panel, with the ticked lines attached (up to 10 listed; any more are counted). |
+| **Share feedback** button, in the context bar on every tab | Opens a side panel. The person picks **Issue**, **Improvement** or **Question**, writes it, and sees **what is sent with it** before sending. |
+| **Give feedback on these lines**, in the MSP lines bulk bar (shown when lines are ticked) | The same panel, with the ticked lines attached (up to 10 listed; any more are counted). |
 | **Feedback** tab | Every item, newest first, from everyone, with a status filter and an **Only mine** box. Managers get a status select and an answer box on each item. |
+
+**Wording (2026-12-04).** People read constructive words; the stored codes don't change:
+
+| Stored code | Shown as |
+|---|---|
+| `bug` | Issue: something isn't working, is missing or looks wrong |
+| `idea` | Improvement: a change that would make your work easier |
+| `question` | Question |
+| `fixed` | Done |
+| `wont-fix` | Not planned |
+
+"Change request" was avoided because it suggests a formal approval process, and "enhancement" because it is IT
+jargon.
 
 Everyone with a Workbench role sees every item. The team is small, so a duplicate gets spotted, and nobody has to
 wonder whether their report arrived. Only managers change an item's status or answer it; IT counts as a manager,
@@ -33,7 +46,7 @@ A `Feedback` table in the Workbench store (`WorkbenchStore.cs`):
 | `CreatedUtc`, `CreatedBy`, `Role` | When it was raised, the signed-in user (`X-SC-User`), and the role at the time |
 | `Kind` | `bug`, `idea` or `question` |
 | `Text` | What the person wrote. Trimmed, 1 to 4,000 characters. |
-| `Context` | A JSON object of at most 2,000 characters: `tab`, and optionally `view` (`msp`, `ppw`, `po`), `division`, `rows` (line keys), `moreRows`, plus `browser` (user agent, cut to 200 characters). Optional. |
+| `Context` | A JSON object of at most 2,000 characters: `tab`, and optionally `view` (`msp`, `ppw`, `po`), `division`, `rows` (line keys), `moreRows`; the builds `app` (the page, `0.2.0+4af23a7`), `portal` and `reporting` (`1.0.0+<commit>`, when known); and `browser` (user agent, cut to 200 characters). Optional. |
 | `Status` | `new`, `in-progress`, `fixed`, `wont-fix` or `answered`. Starts at `new`. |
 | `StatusBy`, `StatusUtc` | The manager who last changed the item, and when |
 | `Response` | The manager's answer, shown to everyone. At most 2,000 characters. |
@@ -79,6 +92,16 @@ come from the sign-in, not the form.
 - **changing one:** action `status`, the id and the new status.
 
 **The text, the context and the answer are never audited.** Reporting-Service holds them.
+
+## Build versions
+
+Every item records which builds it was seen on (SM-Portal decision 008):
+- **the page,** stamped by Vite;
+- **the portal,** from SM-Portal's `GET /version`;
+- **this service,** from `version` in `GET /api/v1/health` (`BuildVersion.cs`).
+
+The .NET SDK stamps each assembly with `1.0.0+<commit>`, and `BuildVersion` shortens the commit to 7 characters. So a
+report says what it was seen on, and a portal and a service deployed from different commits show up side by side.
 
 ## Deploying
 

@@ -36,6 +36,7 @@ public sealed class HealthController : ControllerBase
     /// Returns the overall service health status.
     /// Status: Healthy | Degraded | Unhealthy
     /// Degraded when catalog is serving last-known-good, or exchange rate sync has failed.
+    /// `version` is the build answering, "1.0.0+&lt;commit&gt;" (<see cref="BuildVersion"/>); SM-Portal shows it.
     /// </summary>
     [HttpGet]
     [ProducesResponseType(StatusCodes.Status200OK)]
@@ -52,6 +53,7 @@ public sealed class HealthController : ControllerBase
             return Ok(new
             {
                 status = "Degraded",
+                version = BuildVersion.Current,
                 reason = catalogDegraded
                     ? $"Catalog reload failed: {_catalog.LastReloadFailureReason}"
                     : $"Exchange rate sync failed: {_exchangeRateSync.LastSyncError}",
@@ -68,6 +70,7 @@ public sealed class HealthController : ControllerBase
         return Ok(new
         {
             status = "Healthy",
+            version = BuildVersion.Current,
             catalog = new { status = "Healthy" },
             exchangeRateSync = BuildSyncStatus(),
             timestamp = DateTime.UtcNow
